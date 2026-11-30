@@ -85,6 +85,7 @@ interface LoanSectionProps {
 }
 
 interface PaymentModalState {
+  discount?: string;
   isOpen: boolean;
   loanId: string;
   installmentIndex: number;
@@ -1146,6 +1147,16 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     }
 
     const applyMode: PaymentApplyMode = directApplyMode || activeModal?.applyMode || 'INSTALLMENTS';
+    // A direct full payment must not inherit discount from another open modal.
+    const parsedDiscount = overrideAmount !== undefined ? 0 : parseMoneyInput(activeModal?.discount || '0');
+    if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
+      showToast('Desconto invalido', 'error');
+      return;
+    }
+    if (parsedDiscount > 0 && (loan.formalizationType === 'BANCARIZED' || loan.provider === 'CREDIGRUPO')) {
+      showToast('Desconto disponivel somente para contratos GR DIRETO', 'error');
+      return;
+    }
     const redistributionInstallmentsCount = applyMode === 'REDISTRIBUTE_BALANCE'
       ? Number.parseInt(String(activeModal?.redistributionInstallmentsCount || ''), 10)
       : undefined;
@@ -1173,6 +1184,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       installmentIndex,
       applyMode,
       roundMoney(parsedAmount),
+      roundMoney(parsedDiscount),
       redistributionStartDate || '',
       redistributionInstallmentsCount || '',
     ].join(':');
@@ -1182,6 +1194,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       const result = await onApplyLoanPayment(loanId, {
         operationId: getPaymentOperationId(fingerprint),
         amount: roundMoney(parsedAmount),
+        discountApplied: roundMoney(parsedDiscount),
         installmentIndex,
         applyMode,
         processedAt: new Date().toISOString(),
@@ -1787,9 +1800,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                                     ? 'bg-zinc-900 text-zinc-700 cursor-not-allowed' 
                                     : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700'
                                 }`}
-                                title="Pagar valor parcial"
+                                title="Registrar pagamento parcial ou com desconto"
                               >
-                                <DollarSign size={10} /> Parcial
+                                <DollarSign size={10} /> Pagar / desconto
                               </button>
                             </div>
                           )}
@@ -2086,7 +2099,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       {/* MODAL DE PAGAMENTO */}
       {paymentModal?.isOpen && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-[#000000]/90 backdrop-blur-md">
-          <div className="bg-[#050505] border border-zinc-900 w-full max-w-sm rounded-[2.5rem] p-8 relative shadow-2xl">
+          <div className="bg-[#050505] border border-zinc-900 w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-[2.5rem] p-8 relative shadow-2xl">
             <button onClick={() => setPaymentModal(null)} className="absolute top-6 right-6 text-zinc-500 hover:text-white">
               <XCircle size={24} />
             </button>
@@ -2103,7 +2116,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
 
             <div className="space-y-6">
               <div className="space-y-2">
-                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Valor do Pagamento</label>
+                <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Valor recebido</label>
                 <div className="relative">
                   <span className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500 font-black text-xs">R$</span>
                   <input
@@ -2124,6 +2137,16 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                 </p>
               </div>
 
+              {paymentModalLoan && paymentModalLoan.formalizationType !== 'BANCARIZED' && paymentModalLoan.provider !== 'CREDIGRUPO' && (
+                <div className="space-y-2">
+                  <label htmlFor="payment-discount" className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Desconto concedido (opcional)</label>
+                  <input id="payment-discount" type="text" inputMode="decimal" placeholder="0,00"
+                    className="w-full bg-black border border-zinc-800 rounded-2xl p-4 text-white outline-none focus:border-amber-400 text-sm font-black"
+                    value={paymentModal.discount || ''}
+                    onChange={event => setPaymentModal({ ...paymentModal, discount: event.target.value.replace(/[^\d,.-]/g, '') })} />
+                  <p className="text-[9px] text-zinc-400">Nao entra no caixa. Abate principal e juros; multas continuam devidas. Para quitar uma parcela, informe o valor recebido e a diferenca como desconto.</p>
+                </div>
+              )}
               <div className="space-y-2">
                 <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Forma de Abatimento</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

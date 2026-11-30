@@ -350,6 +350,8 @@ export type PaymentApplyMode =
 export interface LoanPaymentRequest {
   operationId: string;
   amount?: number;
+  /** Negotiated reduction, never included in cash received. */
+  discountApplied?: number;
   installmentIndex: number;
   applyMode: PaymentApplyMode;
   processedAt: string;
