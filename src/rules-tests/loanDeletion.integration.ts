@@ -56,6 +56,26 @@ beforeEach(async () => {
 });
 afterAll(async () => { await environment?.cleanup(); });
 
+describe('desconto manual com as regras publicadas', () => {
+  it('grava apenas dinheiro recebido, evita duplicidade e estorna pagamento com desconto', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'settings', 'fees'), { dailyLateFeeRate: 0 });
+    });
+    const request = { operationId: 'manual-discount-fixture', amount: 1200, discountApplied: 100,
+      installmentIndex: 0, applyMode: 'INSTALLMENTS' as const, processedAt: new Date().toISOString() };
+    const result = await service.applyLoanPayment(loanId, request, { uid: 'admin' });
+    expect(result).toMatchObject({ appliedAmount: 1200, discountApplied: 100, duplicate: false });
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1700);
+    expect((await getDoc(doc(state.db, 'loans', loanId))).data()?.status).toBe('QUITADO');
+    expect((await getDoc(doc(state.db, 'cashMovement', request.operationId))).data()).toMatchObject({ amount: 1200, discountApplied: 100 });
+    expect((await service.applyLoanPayment(loanId, request, { uid: 'admin' })).duplicate).toBe(true);
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1700);
+    await service.reverseLoanPayment(loanId, { operationId: 'undo-manual-discount', installmentIndex: 0 }, { uid: 'admin' });
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(500);
+    expect((await getDoc(doc(state.db, 'loans', loanId))).data()?.status).toBe('ATIVO');
+  });
+});
+
 describe('exclusao pela funcao usada no app', () => {
   it('exclui contrato e retirada sem criar estorno, preservando auditoria e idempotencia', async () => {
     await service.deletePristineDirectLoan(loanId, { uid: 'admin' });

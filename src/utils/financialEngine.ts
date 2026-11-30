@@ -353,9 +353,16 @@ export const applyLoanPaymentToCurrentLoan = (
   let appliedAmount = 0;
   let discountApplied = 0;
   let requestedAmount = roundMoney(Number(request.amount || 0));
+  const rawDiscount = Number(request.discountApplied ?? 0);
+  if (!Number.isFinite(rawDiscount) || rawDiscount < 0) throw new Error('DESCONTO_INVALIDO');
+  const requestedDiscount = roundMoney(rawDiscount);
+  if (requestedDiscount > 0 && (currentLoan.formalizationType === 'BANCARIZED' || currentLoan.provider === 'CREDIGRUPO')) {
+    throw new Error('DESCONTO_APENAS_GR_DIRETO');
+  }
   const fiscalEntries: InstallmentPaymentEntry[] = [];
 
   if (request.applyMode === 'EARLY_SETTLEMENT') {
+    if (requestedDiscount > 0) throw new Error('DESCONTO_MANUAL_NAO_PERMITIDO_NESTE_MODO');
     const quote = buildEarlySettlementQuote(currentLoan, processedAtDate, dailyLateFeeRate);
     if (!quote) throw new Error('QUITACAO_INDISPONIVEL');
     requestedAmount = quote.payoffAmount;
@@ -380,9 +387,12 @@ export const applyLoanPaymentToCurrentLoan = (
       ? installments.map((_, index) => index).reverse()
       : installments.map((_, index) => index).filter((index) => index >= request.installmentIndex);
     let remaining = requestedAmount;
+    let remainingDiscount = requestedDiscount;
 
     for (const index of indexes) {
-      if (remaining <= 0) break;
+      if (remaining <= 0 && remainingDiscount <= 0) break;
+      const outstanding = getInstallmentOutstanding(installments[index], processedAtDate, dailyLateFeeRate);
+      const installmentDiscount = roundMoney(Math.min(remainingDiscount, outstanding.base));
       const applied = applyAmountToInstallment(
         currentLoan,
         installments[index],
@@ -391,10 +401,14 @@ export const applyLoanPaymentToCurrentLoan = (
         `installment-${index}`,
         request.processedAt,
         dailyLateFeeRate,
+        installmentDiscount,
       );
       installments[index] = applied.installment;
       remaining = roundMoney(remaining - applied.appliedAmount);
       appliedAmount = roundMoney(appliedAmount + applied.appliedAmount);
+      const appliedDiscount = Number(applied.breakdown?.discountApplied || 0);
+      discountApplied = roundMoney(discountApplied + appliedDiscount);
+      remainingDiscount = roundMoney(remainingDiscount - appliedDiscount);
       if (request.applyMode === 'REDISTRIBUTE_BALANCE' && applied.breakdown) {
         fiscalEntries.push({
           id: `${request.operationId}-redistribution-${index}`,
@@ -406,6 +420,8 @@ export const applyLoanPaymentToCurrentLoan = (
         });
       }
     }
+
+    if (remainingDiscount > 0.001) throw new Error('DESCONTO_ACIMA_DO_SALDO');
 
     if (request.applyMode === 'REDISTRIBUTE_BALANCE') {
       const count = Math.trunc(Number(request.redistributionInstallmentsCount || 0));

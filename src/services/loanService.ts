@@ -470,7 +470,9 @@ export const applyLoanPayment = async (
       operationId,
       processedAt,
     }, feeSettings.dailyLateFeeRate);
-    const paymentLabel = request.applyMode === 'EARLY_SETTLEMENT'
+    const paymentLabel = output.discountApplied > 0 && request.applyMode !== 'EARLY_SETTLEMENT'
+      ? `PAGAMENTO COM DESCONTO: ${currentLoan.customerName}`
+      : request.applyMode === 'EARLY_SETTLEMENT'
       ? `QUITACAO ANTECIPADA: ${currentLoan.customerName}`
       : request.applyMode === 'TOTAL_BALANCE'
         ? `PAGAMENTO (ABATIMENTO SALDO): ${currentLoan.customerName}`
