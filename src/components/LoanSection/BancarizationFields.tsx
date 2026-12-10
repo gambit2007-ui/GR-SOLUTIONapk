@@ -165,7 +165,9 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
 
     setUploadingDocuments(true);
     try {
-      const result = await uploadCredigrupoBorrowerDocuments(customer.id, documents);
+      const result = await uploadCredigrupoBorrowerDocuments(customer.id, documents, (type) => {
+        setDocuments(current => { const next = { ...current }; delete next[type]; return next; });
+      });
       patch({
         borrower: {
           ...value.borrower,
@@ -248,10 +250,17 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
       </div>
 
       {!customerAllowed && <p role="alert" className="text-[10px] text-amber-300">{isSandbox ? 'Selecione um cliente de teste ativo, identificado para sandbox pelo administrador.' : 'Cliente de teste ou arquivado nao pode ser usado em producao.'}</p>}
+      {customer && <div className="rounded-xl border border-zinc-800 p-3 text-[10px] text-zinc-300 space-y-2 break-words">
+        <p className={labelClass}>Dados complementares do cadastro local</p>
+        <p>Nome da mae: {customer.motherName || 'Nao informado'}</p>
+        <p>Profissao: {customer.profession || 'Nao informado'}</p>
+        <p>Naturalidade: {customer.birthCity || 'Nao informado'}</p>
+        <p className="text-amber-300">Edite e salve em Clientes. O nome da mae sera enviado ao sincronizar abaixo. Profissao e naturalidade ainda precisam ser preenchidas na Credigrupo.</p>
+      </div>}
       {value.borrower && (
         <p role="status" className="text-[10px] leading-relaxed text-amber-300">
           Tomador ja cadastrado. Corrija os dados no cadastro da Credigrupo e depois consulte a elegibilidade aqui.
-          Esta consulta nao envia alteracoes cadastrais. KYC aprovado nao garante elegibilidade para CCB.
+          A sincronizacao envia o nome da mae salvo em Clientes; os demais campos desta ficha nao sao atualizados. KYC aprovado nao garante elegibilidade para CCB.
         </p>
       )}
       <fieldset disabled={!customerAllowed || loadingBorrower || syncingBorrower || Boolean(value.borrower)} className="pt-3 border-t border-zinc-800 disabled:opacity-40">
@@ -303,7 +312,7 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
 
       <button type="button" onClick={() => void handleBorrowerSync()} disabled={!customerAllowed || loadingBorrower || syncingBorrower || !customer} className="w-full py-3 rounded-xl border border-[#BF953F]/30 text-[#F5D77B] text-[8px] font-black uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
         {(loadingBorrower || syncingBorrower) && <Loader2 size={12} className="animate-spin" />}
-        {loadingBorrower ? 'Carregando tomador existente' : value.borrower ? 'Consultar status e elegibilidade CCB' : 'Cadastrar tomador e iniciar KYC'}
+        {loadingBorrower ? 'Carregando tomador existente' : value.borrower ? 'Sincronizar nome da mae e consultar CCB' : 'Cadastrar tomador e iniciar KYC'}
       </button>
 
       {value.borrower && (
@@ -317,7 +326,7 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
               <div>
                 <p className="flex items-center gap-2 text-[8px] font-black uppercase tracking-widest text-[#F5D77B]"><FileText size={13} /> Documentos de KYC</p>
                 <p className="mt-1 text-[7px] uppercase tracking-wider text-zinc-600">
-                  {value.borrower.documentsSubmitted?.length || 0} de {CREDIGRUPO_KYC_DOCUMENT_TYPES.length} enviados. JPG, PNG, WEBP ou PDF, ate 8 MB por arquivo.
+                  {value.borrower.documentsSubmitted?.length || 0} de {CREDIGRUPO_KYC_DOCUMENT_TYPES.length} enviados. JPG, PNG, WEBP ou PDF, ate 3 MiB por arquivo. Envio direto, sem bucket.
                 </p>
               </div>
               {value.borrower.documentsComplete && <span className="rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[7px] font-black uppercase tracking-widest text-emerald-400">Completo</span>}
@@ -335,6 +344,7 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
                       <input
                         className="sr-only"
                         type="file"
+                        disabled={uploadingDocuments}
                         accept={definition.accept}
                         onChange={(event) => {
                           const selected = event.target.files?.[0];

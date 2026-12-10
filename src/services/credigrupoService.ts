@@ -161,20 +161,30 @@ export const uploadCredigrupoInvestorDocuments = async (
 export const uploadCredigrupoBorrowerDocuments = async (
   customerId: string,
   documents: Partial<Record<CredigrupoBorrowerDocumentType, File>>,
-) => stageCredigrupoKycDocuments(documents, (references) => {
-  const payload: UploadCredigrupoBorrowerDocumentsRequest = {
-    customerId,
-    documents: references as CredigrupoBorrowerDocumentReference[],
-  };
-  return request<{
-    success: true;
-    documentsSubmitted: CredigrupoBorrowerDocumentType[];
-    documentsComplete: boolean;
-  }>('/api/credigrupo/borrowers?route=documents', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-});
+  onUploaded?: (type: CredigrupoBorrowerDocumentType) => void,
+) => {
+  const files = Object.entries(documents).filter((entry): entry is [CredigrupoBorrowerDocumentType, File] => Boolean(entry[1]));
+  if (!files.length) throw new CredigrupoServiceError('KYC_DOCUMENTS_REQUIRED', 'Selecione um arquivo.');
+  for (const [, file] of files) {
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.type) || !file.size || file.size > 3 * 1024 * 1024) {
+      throw new CredigrupoServiceError('INVALID_KYC_FILE', 'Use JPG, PNG, WEBP ou PDF de ate 3 MiB por arquivo.');
+    }
+  }
+  let result!: { success: true; documentsSubmitted: CredigrupoBorrowerDocumentType[]; documentsComplete: boolean };
+  for (const [type, file] of files) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Falha ao ler arquivo.'));
+      reader.onerror = () => reject(new Error('Falha ao ler arquivo.'));
+      reader.onabort = () => reject(new Error('Leitura cancelada.'));
+      reader.readAsDataURL(file);
+    });
+    const payload: UploadCredigrupoBorrowerDocumentsRequest = { customerId, documents: [{ type, dataUrl }] };
+    result = await request('/api/credigrupo/borrowers?route=documents', { method: 'POST', body: JSON.stringify(payload) });
+    onUploaded?.(type);
+  }
+  return result;
+};
 
 export const updateCredigrupoInvestor = (payload: UpdateCredigrupoInvestorRequest) =>
   request<{ investor: CredigrupoInvestorSummary }>('/api/credigrupo/investors', {

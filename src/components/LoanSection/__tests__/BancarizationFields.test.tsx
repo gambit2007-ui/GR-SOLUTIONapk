@@ -32,7 +32,7 @@ describe('cadastro CCB', () => {
   it('nao apresenta consulta como atualizacao cadastral', () => {
     const draft = createDefaultBancarizationDraft();
     draft.borrower = { borrowerId: 'test', kycStatus: 'approved', ccbEligible: false, eligibilityErrors: [], eligibilityCachedAt: null };
-    expect(render(draft)).toContain('Esta consulta nao envia alteracoes cadastrais');
+    expect(render(draft)).toContain('A sincronizacao envia o nome da mae salvo em Clientes');
     expect(render(draft)).toContain('KYC aprovado nao garante elegibilidade para CCB');
   });
 });

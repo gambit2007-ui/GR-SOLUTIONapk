@@ -533,6 +533,9 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       ...formData,
       cpf: cleanDocument,
       phone: cleanPhone,
+      motherName: (formData.motherName || '').trim(),
+      profession: (formData.profession || '').trim(),
+      birthCity: (formData.birthCity || '').trim(),
       address,
       addressState: cleanState,
       addressZipCode: cleanZipCode,
@@ -674,6 +677,18 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                       value={formData.birthDate || ''}
                       onChange={(event) => setFormData({ ...formData, birthDate: event.target.value })}
                     />
+                  </label>
+                  <label>
+                    <span className={customerLabelClass}>Nome completo da mae</span>
+                    <input type="text" maxLength={160} className={customerInputClass} value={formData.motherName || ''} onChange={(event) => setFormData({ ...formData, motherName: event.target.value })} />
+                  </label>
+                  <label>
+                    <span className={customerLabelClass}>Profissao</span>
+                    <input type="text" maxLength={120} className={customerInputClass} value={formData.profession || ''} onChange={(event) => setFormData({ ...formData, profession: event.target.value })} />
+                  </label>
+                  <label>
+                    <span className={customerLabelClass}>Naturalidade (cidade de nascimento)</span>
+                    <input type="text" maxLength={120} className={customerInputClass} value={formData.birthCity || ''} onChange={(event) => setFormData({ ...formData, birthCity: event.target.value })} />
                   </label>
                   <label>
                     <span className={customerLabelClass}>E-mail</span>
@@ -1110,6 +1125,14 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                   <div className="p-4 bg-zinc-900/30 rounded-2xl border border-zinc-800/50">
                     <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest mb-1">E-mail</p>
                     <p className="text-[10px] text-white font-bold break-all">{viewingDetails.email || 'Nao informado'}</p>
+                  </div>
+                </div>
+                <div className="mt-4 p-4 bg-zinc-900/30 rounded-2xl border border-zinc-800/50">
+                  <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest mb-2">Dados complementares para CCB</p>
+                  <div className="space-y-2 text-[10px] text-white break-words">
+                    <p>Nome da mae: {viewingDetails.motherName || 'Nao informado'}</p>
+                    <p>Profissao: {viewingDetails.profession || 'Nao informado'}</p>
+                    <p>Naturalidade: {viewingDetails.birthCity || 'Nao informado'}</p>
                   </div>
                 </div>
                 <div className="mt-4 p-4 bg-zinc-900/30 rounded-2xl border border-zinc-800/50">

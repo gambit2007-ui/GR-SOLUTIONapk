@@ -155,6 +155,9 @@ export interface Customer {
   photoUrl?: string;
   birthDate?: string;
   documents?: CustomerDocument[];
+  motherName?: string;
+  profession?: string;
+  birthCity?: string;
   createdAt?: number;
   archived?: boolean;
   archivedAt?: FirestoreTimestampLike | Date | number | string;

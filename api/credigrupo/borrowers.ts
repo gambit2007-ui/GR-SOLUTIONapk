@@ -75,6 +75,8 @@ export default async function handler(request: VercelRequest, response: VercelRe
       requireCredigrupoRecordForEnvironment(linkSnapshot.data() || {}, environment);
     }
     const client = new CredigrupoClient();
+    const motherName = String(customerSnapshot.data()?.motherName || '').trim();
+    if (motherName.length > 160) throw new ApiError(400, 'INVALID_MOTHER_NAME', 'Nome da mae muito longo.');
     let borrowerId = String(linkSnapshot.data()?.borrowerId || '').trim();
     let kycStatus = String(linkSnapshot.data()?.kycStatus || '').trim();
     let ccbEligible: boolean | undefined;
@@ -97,6 +99,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         birth_date: requiredText(input.birthDate, 'birthDate'),
         kyc_data: removeUndefined({
           ...kycData,
+          motherName: motherName || undefined,
           address_street: requiredText(kycData.address_street, 'address_street'),
           address_number: requiredText(kycData.address_number, 'address_number'),
           address_neighborhood: requiredText(kycData.address_neighborhood, 'address_neighborhood'),
@@ -120,6 +123,10 @@ export default async function handler(request: VercelRequest, response: VercelRe
         eligibilityCachedAt = eligibility.cachedAt;
       }
     } else {
+      if (motherName) {
+        const updated = await client.updateBorrowerMotherName(borrowerId, motherName);
+        if (!updated.success || updated.borrowerId !== borrowerId) throw new ApiError(502, 'BORROWER_UPDATE_MISMATCH', 'Atualizacao do nome da mae nao confirmada.');
+      }
       let remote = await client.getBorrower(borrowerId);
       const displayName = normalizeBorrowerDisplayName(input.displayName);
       const remoteDisplayName = String(remote.data.name || '').trim();

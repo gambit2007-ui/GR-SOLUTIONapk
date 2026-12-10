@@ -430,6 +430,9 @@ export const parseCustomer = (id: string, raw: unknown): Customer => {
     avatar: toOptionalString(payload.avatar),
     photoUrl: toOptionalString(payload.photoUrl),
     birthDate: toOptionalString(payload.birthDate),
+    motherName: toOptionalString(payload.motherName),
+    profession: toOptionalString(payload.profession),
+    birthCity: toOptionalString(payload.birthCity),
     documents: Array.isArray(payload.documents)
       ? payload.documents.filter(isRecord).map((docItem) => ({
           id: toOptionalString(docItem.id),

@@ -19,6 +19,7 @@ import {
   requireCredigrupoRecordForEnvironment,
 } from './dataScope.js';
 import { borrowerLinkId } from './store.js';
+import { validateInlineDocument } from './inlineDocument.js';
 
 const validDocumentId = (value: string) => /^[a-zA-Z0-9_-]{1,160}$/.test(value);
 const allowedContentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -87,11 +88,20 @@ export const handleBorrowerDocumentsRoute = async (
       throw new ApiError(400, 'KYC_DOCUMENTS_REQUIRED', 'Envie entre um e quatro documentos de KYC.');
     }
 
-    const references = input.documents.map((reference) => validateReference(reference, actor.uid));
+    const references = input.documents.map((reference) => {
+      if (!reference || typeof reference !== 'object' || !documentTypes.has(reference.type)) {
+        throw new ApiError(400, 'INVALID_KYC_DOCUMENT_TYPE', 'Tipo de documento invalido.');
+      }
+      if ('dataUrl' in reference) {
+        if (input.documents.length !== 1 || 'storagePath' in reference) throw new ApiError(400, 'ONE_DOCUMENT_REQUIRED', 'Envie um arquivo por vez.');
+        return { type: reference.type, storagePath: '', dataUrl: validateInlineDocument(reference.dataUrl) };
+      }
+      return { ...validateReference(reference, actor.uid), dataUrl: '' };
+    });
     if (new Set(references.map((reference) => reference.type)).size !== references.length) {
       throw new ApiError(400, 'DUPLICATE_KYC_DOCUMENT_TYPE', 'Cada tipo de documento deve ser enviado uma unica vez.');
     }
-    references.forEach((reference) => temporaryPaths.add(reference.storagePath));
+    references.forEach((reference) => { if (reference.storagePath) temporaryPaths.add(reference.storagePath); });
 
     const { environment } = getCredigrupoServerConfig();
     const customerRef = adminDb.doc(`clientes/${customerId}`);
@@ -105,19 +115,22 @@ export const handleBorrowerDocumentsRoute = async (
     const borrowerId = String(borrowerSnapshot.data()?.borrowerId || '').trim();
     if (!validDocumentId(borrowerId)) throw new ApiError(409, 'BORROWER_NOT_SYNCED', 'Tomador local invalido.');
 
-    const documents = await Promise.all(references.map(loadDocument));
+    const documents = await Promise.all(references.map(reference => reference.dataUrl || loadDocument(reference)));
     const providerPayload = Object.fromEntries(
       references.map((reference, index) => [reference.type, documents[index]]),
     ) as Partial<Record<CredigrupoBorrowerDocumentType, string>>;
-    await new CredigrupoClient().uploadBorrowerDocuments(borrowerId, providerPayload);
+    const uploaded = await new CredigrupoClient().uploadBorrowerDocuments(borrowerId, providerPayload);
+    if (uploaded.success !== true || !references.every(reference => uploaded.kyc_documents?.[reference.type])) {
+      throw new ApiError(502, 'KYC_UPLOAD_UNCONFIRMED', 'A Credigrupo nao confirmou o recebimento.');
+    }
 
     const existing = Array.isArray(borrowerSnapshot.data()?.documentsSubmitted)
       ? borrowerSnapshot.data()?.documentsSubmitted.filter((type: unknown): type is CredigrupoBorrowerDocumentType => documentTypes.has(type as CredigrupoBorrowerDocumentType))
       : [];
-    const submitted = Array.from(new Set([...existing, ...references.map((reference) => reference.type)]));
+    const submitted = Array.from(new Set([...existing, ...CREDIGRUPO_KYC_DOCUMENT_TYPES.filter(type => uploaded.kyc_documents[type])]));
     const documentsComplete = CREDIGRUPO_KYC_DOCUMENT_TYPES.every((type) => submitted.includes(type));
     const documentState = {
-      documentsSubmitted: submitted,
+      documentsSubmitted: FieldValue.arrayUnion(...submitted),
       documentsComplete,
       documentsSubmittedAt: FieldValue.serverTimestamp(),
       documentsSubmittedByUid: actor.uid,

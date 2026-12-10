@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { parseLoan } from '../domainParsers';
+import { parseCustomer, parseLoan } from '../domainParsers';
+
+describe('dados complementares do cliente', () => {
+  it('preserva os campos CCB ao recarregar o cadastro', () => {
+    expect(parseCustomer('test', { name: 'Teste', motherName: 'Mae teste', profession: 'Comerciante', birthCity: 'Araxa' }))
+      .toMatchObject({ motherName: 'Mae teste', profession: 'Comerciante', birthCity: 'Araxa' });
+  });
+  it('mantem clientes antigos sem exigir os novos dados', () => {
+    const customer = parseCustomer('legacy', { name: 'Legado' });
+    expect(customer.motherName).toBeUndefined();
+    expect(customer.profession).toBeUndefined();
+    expect(customer.birthCity).toBeUndefined();
+  });
+});
 
 describe('normalizacao de contratos', () => {
   it('trata contratos legados como GR Direto', () => {

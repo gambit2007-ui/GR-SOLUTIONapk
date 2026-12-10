@@ -157,7 +157,7 @@ export interface UploadCredigrupoInvestorDocumentsRequest {
 
 export interface UploadCredigrupoBorrowerDocumentsRequest {
   customerId: string;
-  documents: CredigrupoBorrowerDocumentReference[];
+  documents: Array<CredigrupoBorrowerDocumentReference | { type: CredigrupoBorrowerDocumentType; dataUrl: string }>;
 }
 
 export interface CredigrupoInvestorStatistics {
@@ -224,6 +224,7 @@ export interface UpdateCredigrupoInvestorRequest {
 }
 
 export interface CredigrupoKycData {
+  motherName?: string;
   address_street: string;
   address_number: string;
   address_neighborhood: string;

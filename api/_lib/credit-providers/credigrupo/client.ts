@@ -284,6 +284,13 @@ export class CredigrupoClient {
     });
   }
 
+  updateBorrowerMotherName(borrowerId: string, motherName: string) {
+    return this.request<CredigrupoUpdateBorrowerResponse>(`/borrowers/${encodeURIComponent(borrowerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ kyc_data: { motherName } }),
+    });
+  }
+
   async getBorrowerEligibility(borrowerId: string): Promise<CredigrupoBorrowerEligibilityResponse> {
     const payload = await this.request<unknown>(
       `/borrowers/${encodeURIComponent(borrowerId)}/ccb-eligibility`,
