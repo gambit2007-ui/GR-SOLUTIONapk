@@ -97,7 +97,7 @@ const currencyFromCents = (value: number) =>
 const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, terms, value, onChange, showToast, environment, isAdmin }) => {
   const customerAllowed = Boolean(customer && isCredigrupoCustomerAllowed(customer, environment));
   const isSandbox = environment === 'sandbox';
-  const [loadingBorrower, setLoadingBorrower] = useState(false);
+  const [loadingBorrower, setLoadingBorrower] = useState(true);
   const [syncingBorrower, setSyncingBorrower] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [documents, setDocuments] = useState<Partial<Record<CredigrupoBorrowerDocumentType, File>>>({});
@@ -147,7 +147,7 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
       });
       patch({ borrower, simulation: undefined });
       showToast(
-        borrower.kycStatus === 'approved' ? 'Tomador aprovado e sincronizado' : `KYC: ${borrower.kycStatus}`,
+        borrower.kycStatus === 'approved' ? 'KYC aprovado. Confira a elegibilidade CCB abaixo.' : `KYC: ${borrower.kycStatus}`,
         borrower.kycStatus === 'approved' ? 'success' : undefined,
       );
     } catch (error) {
@@ -248,7 +248,13 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
       </div>
 
       {!customerAllowed && <p role="alert" className="text-[10px] text-amber-300">{isSandbox ? 'Selecione um cliente de teste ativo, identificado para sandbox pelo administrador.' : 'Cliente de teste ou arquivado nao pode ser usado em producao.'}</p>}
-      <fieldset disabled={!customerAllowed} className="pt-3 border-t border-zinc-800 disabled:opacity-40">
+      {value.borrower && (
+        <p role="status" className="text-[10px] leading-relaxed text-amber-300">
+          Tomador ja cadastrado. Corrija os dados no cadastro da Credigrupo e depois consulte a elegibilidade aqui.
+          Esta consulta nao envia alteracoes cadastrais. KYC aprovado nao garante elegibilidade para CCB.
+        </p>
+      )}
+      <fieldset disabled={!customerAllowed || loadingBorrower || syncingBorrower || Boolean(value.borrower)} className="pt-3 border-t border-zinc-800 disabled:opacity-40">
         <p className="text-[8px] font-black text-zinc-400 uppercase tracking-widest mb-3">Dados adicionais do tomador</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <input className={inputClass} placeholder="E-MAIL" value={value.email} onChange={(e) => patch({ email: e.target.value, borrower: undefined, simulation: undefined })} />
@@ -261,7 +267,10 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
           <input className={inputClass} placeholder="CIDADE" value={value.kycData.address_city} onChange={(e) => patchKyc({ address_city: e.target.value })} />
           <input className={inputClass} placeholder="UF" maxLength={2} value={value.kycData.address_state} onChange={(e) => patchKyc({ address_state: e.target.value.toUpperCase() })} />
           <input className={inputClass} placeholder="CEP" value={value.kycData.address_zip} onChange={(e) => patchKyc({ address_zip: e.target.value })} />
-          <select className={inputClass} value={value.kycData.maritalStatus} onChange={(e) => patchKyc({ maritalStatus: e.target.value as CredigrupoKycData['maritalStatus'] })}>
+          <select className={inputClass} value={value.kycData.maritalStatus} onChange={(e) => patchKyc({
+            maritalStatus: e.target.value as CredigrupoKycData['maritalStatus'],
+            ...(e.target.value !== 'MARRIED' ? { spouseName: undefined, spouseDocument: undefined, spouseBirthDate: undefined } : {}),
+          })}>
             <option value="SINGLE">SOLTEIRO(A)</option><option value="MARRIED">CASADO(A)</option><option value="DIVORCED">DIVORCIADO(A)</option><option value="WIDOWED">VIUVO(A)</option>
           </select>
           <input type="number" className={inputClass} placeholder="RENDA MENSAL" value={value.kycData.monthlyIncome || ''} onChange={(e) => patchKyc({ monthlyIncome: Number(e.target.value) })} />
@@ -271,6 +280,14 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
           <input className={inputClass} placeholder="NUMERO DO DOCUMENTO" value={value.kycData.documentNumber} onChange={(e) => patchKyc({ documentNumber: e.target.value })} />
           <input type="date" className={inputClass} title="Data de emissao do documento" value={value.kycData.issueDate} onChange={(e) => patchKyc({ issueDate: e.target.value })} />
           <input className={inputClass} placeholder="ORGAO EMISSOR" value={value.kycData.issuingEntity || ''} onChange={(e) => patchKyc({ issuingEntity: e.target.value })} />
+          <input className={inputClass} aria-label="UF de emissao do documento" placeholder="UF DE EMISSAO" maxLength={2} value={value.kycData.issuingState || ''} onChange={(e) => patchKyc({ issuingState: e.target.value.toUpperCase() })} />
+          {value.kycData.maritalStatus === 'MARRIED' && <>
+            <input className={inputClass} aria-label="Nome do conjuge" placeholder="NOME DO CONJUGE" value={value.kycData.spouseName || ''} onChange={(e) => patchKyc({ spouseName: e.target.value })} />
+            <input className={inputClass} aria-label="CPF do conjuge" placeholder="CPF DO CONJUGE" value={value.kycData.spouseDocument || ''} onChange={(e) => patchKyc({ spouseDocument: e.target.value })} />
+            <label className={labelClass}>Nascimento do conjuge (se solicitado)
+              <input type="date" className={inputClass} value={value.kycData.spouseBirthDate || ''} onChange={(e) => patchKyc({ spouseBirthDate: e.target.value })} />
+            </label>
+          </>}
           <input className={inputClass} placeholder="BANCO (3 DIGITOS)" value={value.kycData.bankCode} onChange={(e) => patchKyc({ bankCode: e.target.value })} />
           <input className={inputClass} placeholder="AGENCIA" value={value.kycData.bankAgency} onChange={(e) => patchKyc({ bankAgency: e.target.value })} />
           <input className={inputClass} placeholder="CONTA" value={value.kycData.bankAccount} onChange={(e) => patchKyc({ bankAccount: e.target.value })} />
@@ -286,7 +303,7 @@ const BancarizationFields: React.FC<BancarizationFieldsProps> = ({ customer, ter
 
       <button type="button" onClick={() => void handleBorrowerSync()} disabled={!customerAllowed || loadingBorrower || syncingBorrower || !customer} className="w-full py-3 rounded-xl border border-[#BF953F]/30 text-[#F5D77B] text-[8px] font-black uppercase tracking-widest disabled:opacity-40 flex items-center justify-center gap-2">
         {(loadingBorrower || syncingBorrower) && <Loader2 size={12} className="animate-spin" />}
-        {loadingBorrower ? 'Carregando tomador existente' : value.borrower ? 'Atualizar status e elegibilidade' : 'Cadastrar tomador e iniciar KYC'}
+        {loadingBorrower ? 'Carregando tomador existente' : value.borrower ? 'Consultar status e elegibilidade CCB' : 'Cadastrar tomador e iniciar KYC'}
       </button>
 
       {value.borrower && (
