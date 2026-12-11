@@ -10,6 +10,7 @@ import {
 } from '../utils/loanCompat';
 import { calculateCustomerFinancialSummary } from '../utils/customerFinancialSummary';
 import { normalizeSearchText } from '../utils/search';
+import { assertCustomerAttachmentSize } from '../utils/customerAttachmentSize';
 import { auth } from '../firebase';
 import { storage, storageAppspotFallback, storageFirebasestorageFallback } from '../firebaseStorage';
 
@@ -128,7 +129,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       reader.readAsDataURL(file);
     });
 
-  const buildPreviewDataUrl = async (file: File): Promise<string> => {
+  const buildPreviewDataUrl = async (file: File, maxSide = 320): Promise<string> => {
     if (!file.type.startsWith('image/')) {
       return readFileAsDataUrl(file);
     }
@@ -138,7 +139,6 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
     return new Promise<string>((resolve) => {
       const image = new Image();
       image.onload = () => {
-        const maxSide = 320;
         const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
         const width = Math.max(1, Math.round(image.width * scale));
         const height = Math.max(1, Math.round(image.height * scale));
@@ -365,12 +365,14 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
     } catch (error) {
       console.error('Falha no upload', error);
       const errorCode = extractStorageErrorCode(error);
-      const canFallbackToInline = file.size <= MAX_INLINE_FALLBACK_BYTES;
+      const canFallbackToInline = Boolean(auth.currentUser) && errorCode !== 'storage/unauthorized'
+        && (file.size <= MAX_INLINE_FALLBACK_BYTES || (type === 'PHOTO' && file.type.startsWith('image/')));
 
       if (canFallbackToInline) {
         try {
-          const dataUrl = await readFileAsDataUrl(file);
+          const dataUrl = type === 'PHOTO' ? await buildPreviewDataUrl(file, 960) : await readFileAsDataUrl(file);
           if (type === 'PHOTO') {
+            assertCustomerAttachmentSize({ ...formData, photoUrl: dataUrl, avatar: dataUrl });
             setFormData((prev) => ({ ...prev, photoUrl: dataUrl, avatar: dataUrl } as Partial<Customer>));
           } else {
             const fallbackDoc: CustomerDocument & { id?: string; uploadedAt?: string } = {
@@ -380,16 +382,19 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
               data: dataUrl,
               uploadedAt: new Date().toISOString(),
             };
+            assertCustomerAttachmentSize({ ...formData, documents: [...(formData.documents || []), fallbackDoc] });
             setFormData((prev) => ({
               ...prev,
               documents: [...((prev.documents || []) as any[]), fallbackDoc],
             }));
           }
 
-          alert('Arquivo enviado em modo compatibilidade e vinculado ao cliente.');
+          alert('Arquivo preparado sem Storage. Clique em Salvar cliente para concluir. Fotos de perfil podem ser reduzidas; documentos sao preservados.');
           return;
         } catch (fallbackError) {
           console.error('Falha no fallback de upload local', fallbackError);
+          alert(fallbackError instanceof Error ? fallbackError.message : 'Nao foi possivel preparar o arquivo.');
+          return;
         }
       }
 
@@ -399,7 +404,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       } else if (errorCode === 'storage/bucket-not-found' || errorCode === 'storage/no-default-bucket') {
         alert(`Falha ao enviar arquivo${detail}. Bucket do Firebase Storage nao encontrado/configurado.`);
       } else {
-        alert(`Falha ao enviar arquivo${detail}. Verifique permissao do Storage e tente novamente.`);
+        alert(`Storage indisponivel${detail}. Sem Storage, documentos devem ser pequenos (ate 700 KB) e caber no cadastro. Use um arquivo menor; os anexos existentes nao foram alterados.`);
       }
     } finally {
       setIsUploading(false);

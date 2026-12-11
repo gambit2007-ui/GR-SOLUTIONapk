@@ -13,8 +13,10 @@ import { db } from '../firebase';
 import { Customer } from '../types';
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import type { MovementActor } from './cashService';
+import { assertCustomerAttachmentSize } from '../utils/customerAttachmentSize';
 
 export const createCustomer = async (cliente: Customer) => {
+  assertCustomerAttachmentSize(cliente);
   const { id, ...payload } = cliente;
   await addDoc(
     collection(db, 'clientes'),
@@ -27,6 +29,7 @@ export const createCustomer = async (cliente: Customer) => {
 };
 
 export const updateCustomer = async (cliente: Customer) => {
+  assertCustomerAttachmentSize(cliente);
   const { id, ...payload } = cliente;
   await updateDoc(doc(db, 'clientes', id), sanitizeFirestorePayload(payload));
 };
