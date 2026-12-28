@@ -98,6 +98,9 @@ export const parseCashMovement = (id: string, raw: unknown): CashMovement => {
     createdByName: toOptionalString(payload.createdByName),
     operationId: toOptionalString(payload.operationId),
     discountApplied: toOptionalPositiveNumber(payload.discountApplied),
+    grossAmount: toOptionalPositiveNumber(payload.grossAmount),
+    collaboratorCommissionPaid: toOptionalPositiveNumber(payload.collaboratorCommissionPaid),
+    collaboratorId: toOptionalString(payload.collaboratorId),
     recordedAt: payload.recordedAt as CashMovement['recordedAt'],
   };
 };
@@ -176,6 +179,7 @@ const parseInstallmentPaymentEntry = (raw: unknown): InstallmentPaymentEntry | n
     serviceFeePaid,
     discountApplied,
     totalPaid,
+    collaboratorCommissionPaid: toOptionalRoundedNumber(raw.collaboratorCommissionPaid),
     operationId: toOptionalString(raw.operationId),
     installmentNumber: toOptionalPositiveNumber(raw.installmentNumber),
   };
@@ -212,6 +216,7 @@ const parseInterestOnlyRenewalRecord = (raw: unknown): InterestOnlyRenewalRecord
     type: 'interest_only_renewal',
     amount: Number(amount.toFixed(2)),
     interestPaid: toOptionalPositiveNumber(raw.interestPaid),
+    collaboratorCommissionPaid: toOptionalPositiveNumber(raw.collaboratorCommissionPaid),
     lateFeePaid: toOptionalPositiveNumber(raw.lateFeePaid),
     lateFeeCarried: toOptionalPositiveNumber(raw.lateFeeCarried),
     totalPaid: toOptionalPositiveNumber(raw.totalPaid),
@@ -336,6 +341,9 @@ export const parseLoan = (id: string, raw: unknown): Loan => {
     customerId: toString(payload.customerId, ''),
     customerName: toString(payload.customerName, ''),
     customerPhone: toOptionalString(payload.customerPhone),
+    collaboratorId: toOptionalString(payload.collaboratorId),
+    collaboratorName: toOptionalString(payload.collaboratorName),
+    collaboratorCommissionPercent: toOptionalPositiveNumber(payload.collaboratorCommissionPercent),
     amount,
     interestRate,
     installmentCount: installmentsCount,
@@ -451,6 +459,7 @@ export const parseCustomer = (id: string, raw: unknown): Customer => {
     archivedByUid: toOptionalString(payload.archivedByUid),
     archivedByEmail: toOptionalString(payload.archivedByEmail),
     archivedByName: toOptionalString(payload.archivedByName),
+    collaboratorId: toOptionalString(payload.collaboratorId),
     credigrupo: credigrupo
       ? {
           borrowerId: toOptionalString(credigrupo.borrowerId),

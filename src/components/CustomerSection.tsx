@@ -2,7 +2,8 @@
 import { ArrowLeft, Plus, Search, User, UserPlus, Trash2, Edit2, Camera, FileText, X, Paperclip, Star, AlertTriangle } from 'lucide-react';
 import { getDownloadURL, ref, uploadBytes, type FirebaseStorage } from 'firebase/storage';
 import { FirebaseError } from 'firebase/app';
-import { Customer, Loan, CustomerDocument, type DataLoadStatus } from '../types';
+import { Customer, Loan, CashMovement, CustomerDocument, type DataLoadStatus } from '../types';
+import { calculateCollaboratorPortfolio } from '../utils/collaboratorPortfolio';
 import {
   effectiveLoanStatus,
   loanInstallmentsCount,
@@ -16,6 +17,9 @@ import { storage, storageAppspotFallback, storageFirebasestorageFallback } from 
 
 interface CustomerSectionProps {
   customers: Customer[];
+  collaborators?: Customer[];
+  mode?: 'CUSTOMER' | 'COLLABORATOR';
+  cashMovements?: CashMovement[];
   loans: Loan[];
   isLoadingCustomers?: boolean;
   customersLoadStatus?: DataLoadStatus;
@@ -25,6 +29,7 @@ interface CustomerSectionProps {
   onLoadMoreCustomers?: () => Promise<void> | void;
   onLoadAllCustomers?: () => Promise<void> | void;
   dailyLateFeeRate?: number;
+  canManageCollaborators?: boolean;
   onAddCustomer: (c: Customer) => Promise<void> | void;
   onUpdateCustomer: (c: Customer) => Promise<void> | void;
   onDeleteCustomer: (id: string) => Promise<void> | void;
@@ -62,6 +67,9 @@ const buildAddress = (customer: Partial<Customer>) => {
 
 const CustomerSection: React.FC<CustomerSectionProps> = ({
   customers,
+  collaborators = [],
+  mode = 'CUSTOMER',
+  cashMovements = [],
   loans,
   isLoadingCustomers = false,
   customersLoadStatus = 'ready',
@@ -71,10 +79,13 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
   onLoadMoreCustomers,
   onLoadAllCustomers,
   dailyLateFeeRate,
+  canManageCollaborators = false,
   onAddCustomer,
   onUpdateCustomer,
   onDeleteCustomer,
 }) => {
+  const isCollaboratorMode = mode === 'COLLABORATOR';
+  const [portfolioMonth, setPortfolioMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [lastCompleteSearchKey, setLastCompleteSearchKey] = useState('');
@@ -96,10 +107,10 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
 
   const viewingFinancialSummary = React.useMemo(
     () =>
-      viewingDetails
+      viewingDetails && !isCollaboratorMode
         ? calculateCustomerFinancialSummary(viewingDetails.id, loans, dailyLateFeeRate)
         : null,
-    [dailyLateFeeRate, loans, viewingDetails],
+    [dailyLateFeeRate, isCollaboratorMode, loans, viewingDetails],
   );
 
   const formatCurrency = (value: number) =>
@@ -335,7 +346,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       const customerToken = editingCustomer?.id || String(formData.cpf || 'novo').replace(/\W/g, '') || 'novo';
       const folder = type === 'PHOTO' ? 'photos' : 'documents';
       const fileName = buildStorageFileName(file.name);
-      const storagePath = `clientes/${customerToken}/${folder}/${fileName}`;
+      const storagePath = `${isCollaboratorMode ? 'colaboradores' : 'clientes'}/${customerToken}/${folder}/${fileName}`;
 
       if (!auth.currentUser) {
         alert('Sessao expirada. Entre novamente para enviar arquivos.');
@@ -389,7 +400,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
             }));
           }
 
-          alert('Arquivo preparado sem Storage. Clique em Salvar cliente para concluir. Fotos de perfil podem ser reduzidas; documentos sao preservados.');
+          alert(`Arquivo preparado sem Storage. Clique em Salvar ${isCollaboratorMode ? 'colaborador' : 'cliente'} para concluir. Fotos de perfil podem ser reduzidas; documentos sao preservados.`);
           return;
         } catch (fallbackError) {
           console.error('Falha no fallback de upload local', fallbackError);
@@ -468,7 +479,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
 
   const isCustomerOverdue = (customerId: string) => {
     return loans.some(loan => 
-      loan.customerId === customerId && 
+      (isCollaboratorMode ? loan.collaboratorId === customerId : loan.customerId === customerId) &&
       effectiveLoanStatus(loan) === 'ACTIVE' && 
       loan.installments.some(inst => {
         const dueDate = new Date(inst.dueDate + 'T00:00:00');
@@ -501,7 +512,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       c.cpf?.replace(/\D/g, '') === cleanDocument && c.id !== editingCustomer?.id
     );
     if (isDocumentDuplicate) {
-      alert('Este CPF/CNPJ ja esta cadastrado para outro cliente.');
+      alert(`Este CPF/CNPJ ja esta cadastrado para outro ${isCollaboratorMode ? 'colaborador' : 'cliente'}.`);
       return;
     }
 
@@ -549,6 +560,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
       avatar: (formData as any).avatar ?? (formData as any).photoUrl ?? '',
       photoUrl: (formData as any).photoUrl ?? (formData as any).avatar ?? '',
       documents: (formData.documents || []) as any,
+      collaboratorId: isCollaboratorMode ? undefined : formData.collaboratorId || undefined,
     } as any;
 
     setIsSaving(true);
@@ -576,7 +588,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
           onClick={() => setIsModalOpen(false)}
           className="mb-5 inline-flex items-center gap-2 text-[9px] font-black uppercase tracking-widest text-zinc-500 transition-colors hover:text-white"
         >
-          <ArrowLeft size={14} /> Voltar para clientes
+          <ArrowLeft size={14} /> Voltar para {isCollaboratorMode ? 'colaboradores' : 'clientes'}
         </button>
 
         <div className="rounded-[2rem] border border-zinc-900 bg-[#050505] p-5 sm:p-8">
@@ -585,9 +597,9 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
               <UserPlus size={20} />
             </div>
             <div>
-              <p className="text-[8px] font-black uppercase tracking-[0.24em] text-[#BF953F]">Clientes / Cadastro</p>
+              <p className="text-[8px] font-black uppercase tracking-[0.24em] text-[#BF953F]">{isCollaboratorMode ? 'Colaboradores' : 'Clientes'} / Cadastro</p>
               <h1 className="mt-2 text-xl font-black uppercase tracking-tight text-white">
-                {editingCustomer ? 'Editar cliente' : 'Novo cliente'}
+                {editingCustomer ? 'Editar' : 'Novo'} {isCollaboratorMode ? 'colaborador' : 'cliente'}
               </h1>
               <p className="mt-2 max-w-2xl text-[9px] uppercase leading-relaxed tracking-wider text-zinc-500">
                 Dados cadastrais, foto e documentos armazenados com seguranca no sistema GR Solutions.
@@ -731,6 +743,17 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
               </div>
             </fieldset>
 
+            {!isCollaboratorMode && (
+              <label className="block border-t border-zinc-900 pt-7">
+                <span className={customerLabelClass}>Carteira do colaborador</span>
+                <select className={customerInputClass} value={formData.collaboratorId || ''}
+                  onChange={(event) => setFormData({ ...formData, collaboratorId: event.target.value || undefined })}>
+                  <option value="">SEM COLABORADOR</option>
+                  {collaborators.map((collaborator) => <option key={collaborator.id} value={collaborator.id}>{collaborator.name}</option>)}
+                </select>
+              </label>
+            )}
+
             <fieldset className="space-y-4 border-t border-zinc-900 pt-7">
               <legend className="text-[10px] font-black uppercase tracking-[0.2em] text-[#F5D77B]">Endereco</legend>
               {editingCustomer?.address && !addressFields.some((field) => formData[field]) && (
@@ -868,7 +891,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#BF953F] via-[#FCF6BA] to-[#B38728] px-7 py-3 text-[9px] font-black uppercase tracking-widest text-black disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <UserPlus size={14} />
-                {isUploading ? 'Enviando arquivos...' : isSaving ? 'Salvando...' : editingCustomer ? 'Salvar alteracoes' : 'Cadastrar cliente'}
+                {isUploading ? 'Enviando arquivos...' : isSaving ? 'Salvando...' : editingCustomer ? 'Salvar alteracoes' : `Cadastrar ${isCollaboratorMode ? 'colaborador' : 'cliente'}`}
               </button>
             </div>
           </form>
@@ -884,7 +907,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500" size={18} />
           <input
             type="text"
-            placeholder="BUSCAR CLIENTE..."
+            placeholder={isCollaboratorMode ? 'BUSCAR COLABORADOR...' : 'BUSCAR CLIENTE...'}
             className="w-full bg-[#050505] border border-zinc-900 rounded-2xl py-4 pl-12 pr-4 text-xs text-white outline-none focus:border-[#BF953F] transition-all"
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
@@ -895,7 +918,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
             <User size={17} className="text-[#BF953F]" />
           </div>
           <div>
-            <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest">Total de clientes</p>
+            <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest">Total de {isCollaboratorMode ? 'colaboradores' : 'clientes'}</p>
             <p className="text-lg font-black text-white leading-none mt-1">
               {(isLoadingCustomers || customersLoadStatus === 'idle') && customers.length === 0
                 ? '--'
@@ -903,12 +926,12 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
             </p>
           </div>
         </div>
-        <button
+        {(!isCollaboratorMode || canManageCollaborators) && <button
           onClick={() => { setEditingCustomer(null); setFormData({}); setIsModalOpen(true); }}
           className="w-full sm:w-auto px-8 py-4 gold-gradient text-black rounded-2xl font-black text-[10px] tracking-widest uppercase flex items-center justify-center gap-2"
         >
-          <Plus size={16} /> Novo Cliente
-        </button>
+          <Plus size={16} /> Novo {isCollaboratorMode ? 'Colaborador' : 'Cliente'}
+        </button>}
       </div>
 
       {(isLoadingCustomers || customersLoadStatus === 'idle') && customers.length === 0 ? (
@@ -942,7 +965,10 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {paginatedCustomers.map(customer => {
-          const customerLoans = loans.filter(l => l.customerId === customer.id);
+          const customerLoans = loans.filter(l => isCollaboratorMode ? l.collaboratorId === customer.id : l.customerId === customer.id);
+          const portfolio = isCollaboratorMode
+            ? calculateCollaboratorPortfolio(customer.id, portfolioMonth, loans, cashMovements, new Date(), dailyLateFeeRate)
+            : null;
           const hasOverdue = isCustomerOverdue(customer.id);
           const hasActiveLoan = customerLoans.some((loan) => effectiveLoanStatus(loan) === 'ACTIVE');
           const statusLabel = hasOverdue ? 'Atrasado' : hasActiveLoan ? 'Ativo' : 'Em dia';
@@ -991,6 +1017,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-black text-white uppercase truncate">{customer.name}</h3>
+                    {portfolio && <p className="mt-1 text-[9px] text-zinc-500">{portfolio.contracts} contratos no mes · {portfolio.overdueContracts} em atraso</p>}
                     <span className={`inline-flex mt-2 text-[8px] font-black uppercase px-2.5 py-1 rounded-full border ${statusClasses}`}>
                       {statusLabel}
                     </span>
@@ -1082,11 +1109,11 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                 <div className="flex flex-wrap items-center gap-4 mb-2">
                   <h2 className="text-2xl font-black text-white uppercase tracking-tighter break-words">{viewingDetails.name}</h2>
                   <div className="flex items-center gap-2">
-                    <div className="px-4 py-1 bg-[#BF953F]/10 border border-[#BF953F]/20 rounded-full flex items-center gap-2">
+                    {!isCollaboratorMode && <div className="px-4 py-1 bg-[#BF953F]/10 border border-[#BF953F]/20 rounded-full flex items-center gap-2">
                       <Star size={12} className="text-[#BF953F]" />
                       <span className="text-xs font-black gold-text">{calculateScore(viewingDetails.id)} PONTUACAO</span>
-                    </div>
-                    <button 
+                    </div>}
+                    {(!isCollaboratorMode || canManageCollaborators) && <button
                       onClick={() => {
                         setEditingCustomer(viewingDetails);
                         setFormData(viewingDetails);
@@ -1097,8 +1124,8 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                       title="Editar Cadastro"
                     >
                       <Edit2 size={16} />
-                    </button>
-                    <button
+                    </button>}
+                    {!isCollaboratorMode && <button
                       onClick={() => {
                         setDeleteConfirmation(viewingDetails.id);
                         setViewingDetails(null);
@@ -1107,7 +1134,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                       title="Excluir Cliente"
                     >
                       <Trash2 size={16} />
-                    </button>
+                    </button>}
                   </div>
                 </div>
                 <p className="text-xs text-zinc-500 uppercase tracking-[0.2em] mb-6 break-all">{viewingDetails.cpf || 'SEM CPF/CNPJ CADASTRADO'}</p>
@@ -1133,7 +1160,7 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
                   </div>
                 </div>
                 <div className="mt-4 p-4 bg-zinc-900/30 rounded-2xl border border-zinc-800/50">
-                  <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest mb-2">Dados complementares para CCB</p>
+                  <p className="text-[8px] font-black text-zinc-500 uppercase tracking-widest mb-2">Dados complementares</p>
                   <div className="space-y-2 text-[10px] text-white break-words">
                     <p>Nome da mae: {viewingDetails.motherName || 'Nao informado'}</p>
                     <p>Profissao: {viewingDetails.profession || 'Nao informado'}</p>
@@ -1147,6 +1174,28 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
               </div>
             </div>
 
+            {isCollaboratorMode && (() => {
+              const summary = calculateCollaboratorPortfolio(viewingDetails.id, portfolioMonth, loans, cashMovements, new Date(), dailyLateFeeRate);
+              return <section className="mb-8">
+                <label className="text-[10px] font-black uppercase tracking-widest text-[#BF953F]">Mes da carteira
+                  <input type="month" value={portfolioMonth} onChange={(event) => setPortfolioMonth(event.target.value)}
+                    className="ml-3 rounded-xl border border-zinc-800 bg-black p-2 text-white" />
+                </label>
+                <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3">
+                  {[
+                    ['Clientes com contrato no mes', summary.customers], ['Contratos iniciados no mes', summary.contracts],
+                    ['Emprestado pela GR no mes', formatCurrency(summary.lent)],
+                    ['Retornado a GR no mes', formatCurrency(summary.recovered)],
+                    ['Comissao paga no mes', formatCurrency(summary.commissionPaid)],
+                    ['Contratos em atraso agora', summary.overdueContracts],
+                    ['Valor em atraso agora', formatCurrency(summary.overdueAmount)],
+                  ].map(([label, value]) => <div key={label} className="rounded-2xl border border-zinc-800 bg-black p-4">
+                    <p className="text-[9px] uppercase tracking-wider text-zinc-500">{label}</p>
+                    <p className="mt-2 break-words text-lg font-black text-white">{value}</p>
+                  </div>)}
+                </div>
+              </section>;
+            })()}
             {viewingFinancialSummary && (
               <section className="mb-8">
                 <h3 className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.2em] mb-4">
@@ -1224,13 +1273,13 @@ const CustomerSection: React.FC<CustomerSectionProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
               <div>
                 <h3 className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.2em] mb-4 flex items-center gap-2">
-                  <FileText size={14} /> Contratos do Cliente
+                  <FileText size={14} /> Contratos {isCollaboratorMode ? 'da carteira' : 'do cliente'}
                 </h3>
                 <div className="space-y-3">
-                  {loans.filter(l => l.customerId === viewingDetails.id).length === 0 ? (
+                  {loans.filter(l => isCollaboratorMode ? l.collaboratorId === viewingDetails.id : l.customerId === viewingDetails.id).length === 0 ? (
                     <p className="text-[10px] text-zinc-600 italic uppercase">Nenhum contrato encontrado</p>
                   ) : (
-                    loans.filter(l => l.customerId === viewingDetails.id).map(loan => {
+                    loans.filter(l => isCollaboratorMode ? l.collaboratorId === viewingDetails.id : l.customerId === viewingDetails.id).map(loan => {
                       const overdueCount = loan.installments.filter(i => {
                         if (effectiveLoanStatus(loan) !== 'ACTIVE') return false;
                         const dueDate = new Date(i.dueDate + 'T00:00:00');

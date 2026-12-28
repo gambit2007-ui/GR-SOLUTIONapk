@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "test": "vitest run",
-    "test:rules": "npx --yes firebase-tools@15.28.1 emulators:exec --only firestore \"vitest run --config vitest.rules.config.ts\"",
+    "test:rules": "npx --yes firebase-tools@15.28.1 emulators:exec --project demo-gr-collaborator-storage --only firestore,storage \"vitest run --config vitest.rules.config.ts\"",
     "preview": "vite preview"
   },
   "dependencies": {

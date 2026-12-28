@@ -42,6 +42,7 @@ export interface MonthlyCashReportData {
   movementCount: number;
   principalRecovered: number;
   realizedFinancialRevenue: number;
+  collaboratorCommissionPaid: number;
   operatingExpenses: number;
   operatingResult: number;
   fundingCost: number;
@@ -148,7 +149,7 @@ export const buildMonthlyCashReportData = ({
   const operatingExpenses = snapshot?.operatingExpenses
     ?? (snapshot?.outflowCategoryTotals
       ? sumOperatingExpensesByCategory(snapshot.outflowCategoryTotals)
-      : liveOperatingExpenses);
+      : liveOperatingExpenses + Number(financialMetrics?.collaboratorCommissionPaid || 0));
   const fundingCost = snapshot?.fundingCost
     ?? (snapshot?.outflowCategoryTotals
       ? sumFundingCostsByCategory(snapshot.outflowCategoryTotals)
@@ -168,6 +169,7 @@ export const buildMonthlyCashReportData = ({
     movementCount: rows.length,
     principalRecovered: snapshot ? roundMoney(snapshot.principalReceived) : financialMetrics?.principalRecovered ?? 0,
     realizedFinancialRevenue,
+    collaboratorCommissionPaid: financialMetrics?.collaboratorCommissionPaid ?? 0,
     operatingExpenses,
     operatingResult,
     fundingCost,
@@ -250,6 +252,7 @@ export const generateMonthlyCashReportPdf = async ({
       ['Quantidade de movimentacoes', String(report.movementCount)],
       ['Principal recuperado (nao e lucro)', formatCurrency(report.principalRecovered)],
       ['Receita financeira realizada', formatCurrency(report.realizedFinancialRevenue)],
+      ['Comissao retida por colaboradores (incluida nas despesas)', formatCurrency(report.collaboratorCommissionPaid)],
       ['Despesas operacionais', formatCurrency(report.operatingExpenses)],
       ['Lucro operacional', formatCurrency(report.operatingResult)],
       ['Custo de captacao', formatCurrency(report.fundingCost)],

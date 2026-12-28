@@ -45,7 +45,13 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() > 0 &&
         validPositiveMoney(data.amount) &&
         data.installments is list && data.installments.size() <= 1000 &&
-        data.status in ['ATIVO', 'QUITADO', 'ATRASADO', 'CANCELADO', 'ACTIVE', 'COMPLETED', 'CANCELLED'];
+        data.status in ['ATIVO', 'QUITADO', 'ATRASADO', 'CANCELADO', 'ACTIVE', 'COMPLETED', 'CANCELLED'] &&
+        (!('collaboratorId' in data) || (
+          data.collaboratorId is string && data.collaboratorId.size() > 0 &&
+          data.collaboratorName is string && data.collaboratorName.size() > 0 &&
+          data.collaboratorCommissionPercent is number &&
+          data.collaboratorCommissionPercent > 0 && data.collaboratorCommissionPercent < 100
+        ));
     }
 
     function validLoanOperationAudit(data) {
@@ -108,6 +114,9 @@ service cloud.firestore {
         nextData.get('provider', 'GR') == previousData.get('provider', 'GR') &&
         nextData.get('funding', null) == previousData.get('funding', null) &&
         nextData.get('credigrupo', null) == previousData.get('credigrupo', null) &&
+        nextData.get('collaboratorId', null) == previousData.get('collaboratorId', null) &&
+        nextData.get('collaboratorName', null) == previousData.get('collaboratorName', null) &&
+        nextData.get('collaboratorCommissionPercent', null) == previousData.get('collaboratorCommissionPercent', null) &&
         nextData.version is int &&
         nextData.version == previousData.get('version', 0) + 1 &&
         validLoanOperationAudit(nextData) &&
@@ -124,7 +133,18 @@ service cloud.firestore {
         data.description is string && data.description.size() > 0 && data.description.size() <= 500 &&
         data.date is string &&
         data.recordedAt == request.time &&
-        data.createdByUid is string && data.createdByUid == request.auth.uid;
+        data.createdByUid is string && data.createdByUid == request.auth.uid &&
+        (!('collaboratorCommissionPaid' in data) || (
+          data.type in ['PAGAMENTO', 'ESTORNO'] &&
+          data.loanId is string && data.loanId.size() > 0 &&
+          data.collaboratorId is string && data.collaboratorId.size() > 0 &&
+          existsAfter(/databases/$(database)/documents/loans/$(data.loanId)) &&
+          getAfter(/databases/$(database)/documents/loans/$(data.loanId)).data.get('collaboratorId', null) == data.collaboratorId &&
+          data.grossAmount is number && data.grossAmount > data.amount &&
+          data.collaboratorCommissionPaid is number && data.collaboratorCommissionPaid > 0 &&
+          data.grossAmount >= data.amount + data.collaboratorCommissionPaid - 0.001 &&
+          data.grossAmount <= data.amount + data.collaboratorCommissionPaid + 0.001
+        ));
     }
 
     function cashMovementDelta(movement) {
@@ -263,6 +283,18 @@ service cloud.firestore {
       allow update: if isAuthorized() && validCustomer(request.resource.data) &&
         (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['environment', 'testData'])) &&
         request.resource.data.get('credigrupo', null) == resource.data.get('credigrupo', null);
+      allow delete: if false;
+    }
+
+    match /colaboradores/{collaboratorId} {
+      allow read: if isAuthorized();
+      allow create: if isAdmin() && validCustomer(request.resource.data) &&
+        request.resource.data.cpf is string && request.resource.data.cpf.size() >= 11 &&
+        !('credigrupo' in request.resource.data);
+      allow update: if isAdmin() && validCustomer(request.resource.data) &&
+        request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null) &&
+        request.resource.data.get('cpf', '') == resource.data.get('cpf', '') &&
+        !('credigrupo' in request.resource.data);
       allow delete: if false;
     }
 

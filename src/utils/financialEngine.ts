@@ -505,6 +505,7 @@ export const applyLoanPaymentToCurrentLoan = (
 export interface ReverseLoanPaymentOutput {
   loan: Loan;
   reversedAmount: number;
+  reversedCommission: number;
 }
 
 const negateBreakdown = (breakdown: PaymentBreakdown): PaymentBreakdown => ({
@@ -565,6 +566,7 @@ export const reverseLatestInstallmentPayment = (
 
   const targetBreakdown = entryBreakdown(target);
   const reversedAmount = roundMoney(targetBreakdown.totalPaid);
+  const reversedCommission = roundMoney(Number(target.collaboratorCommissionPaid || 0));
   if (reversedAmount <= 0) throw new Error('VALOR_ESTORNO_INVALIDO');
   const reversalBreakdown = negateBreakdown(targetBreakdown);
   const reversalEntry: InstallmentPaymentEntry = {
@@ -574,6 +576,7 @@ export const reverseLatestInstallmentPayment = (
     recordedAt: processedAt,
     kind: 'REVERSAL',
     ...reversalBreakdown,
+    collaboratorCommissionPaid: -reversedCommission,
   };
   const paymentEntries = [...entries, reversalEntry];
   const netBreakdown = clampBreakdown(
@@ -610,5 +613,6 @@ export const reverseLatestInstallmentPayment = (
       version: Math.max(Math.trunc(Number(currentLoan.version || 0)), 0) + 1,
     },
     reversedAmount,
+    reversedCommission,
   };
 };

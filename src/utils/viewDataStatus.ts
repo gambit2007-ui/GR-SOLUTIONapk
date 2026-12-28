@@ -1,10 +1,10 @@
 import type { View } from '../types';
 import type { DataStatus } from './realtimeResource';
 
-type Source = 'customers' | 'loans' | 'movements' | 'snapshots' | 'cash' | 'fees';
+type Source = 'customers' | 'collaborators' | 'loans' | 'movements' | 'snapshots' | 'cash' | 'fees';
 export type DataStatuses = Record<Source, DataStatus>;
 const requirements: Record<View, Source[]> = {
-  DASHBOARD: ['loans', 'fees'], CUSTOMERS: ['loans', 'fees'], LOANS: ['customers', 'fees'],
+  DASHBOARD: ['loans', 'fees'], CUSTOMERS: ['loans', 'fees'], COLLABORATORS: ['collaborators', 'loans', 'movements', 'fees'], LOANS: ['customers', 'collaborators', 'fees'],
   REPORTS: ['loans', 'movements', 'snapshots', 'cash', 'fees'],
   AUDIT: ['loans', 'movements', 'cash'], SIMULATION: [],
 };

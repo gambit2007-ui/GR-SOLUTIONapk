@@ -14,18 +14,15 @@ service firebase.storage {
     function isAuthorized() {
       return isSignedIn() && (
         !accessControlEnabled() ||
-        request.auth.token.admin == true ||
+        request.auth.token.get('admin', false) == true ||
         firestore.exists(/databases/(default)/documents/authorizedUsers/$(request.auth.uid))
       );
     }
 
     function isAdmin() {
       return isSignedIn() && (
-        request.auth.token.admin == true ||
-        (
-          firestore.exists(/databases/(default)/documents/authorizedUsers/$(request.auth.uid)) &&
-          firestore.get(/databases/(default)/documents/authorizedUsers/$(request.auth.uid)).data.role == 'ADMIN'
-        )
+        request.auth.token.get('admin', false) == true ||
+        firestore.get(/databases/(default)/documents/authorizedUsers/$(request.auth.uid)).data.role == 'ADMIN'
       );
     }
 
@@ -51,6 +48,12 @@ service firebase.storage {
     match /clientes/{customerId}/{allPaths=**} {
       allow read: if isAuthorized();
       allow create, update: if isAuthorized() && validCustomerAsset();
+      allow delete: if false;
+    }
+
+    match /colaboradores/{collaboratorId}/{allPaths=**} {
+      allow read: if isAuthorized();
+      allow create, update: if isAdmin() && validCustomerAsset();
       allow delete: if false;
     }
 

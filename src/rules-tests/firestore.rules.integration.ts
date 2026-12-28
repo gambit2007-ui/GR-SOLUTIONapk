@@ -53,6 +53,47 @@ afterAll(async () => {
 });
 
 describe('firestore.rules', () => {
+  it('somente admin cadastra colaboradores e o documento nao pode ser apagado', async () => {
+    await testEnvironment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'settings', 'accessControl'), { enforced: true });
+      await setDoc(doc(db, 'authorizedUsers', 'admin-1'), { role: 'ADMIN' });
+      await setDoc(doc(db, 'authorizedUsers', 'user-1'), { role: 'USER' });
+    });
+    const user = testEnvironment.authenticatedContext('user-1').firestore();
+    const admin = testEnvironment.authenticatedContext('admin-1').firestore();
+    const profile = { name: 'Colaborador Teste', cpf: '12345678901', createdAt: 1 };
+    await assertFails(setDoc(doc(user, 'colaboradores', 'joao'), profile));
+    await assertSucceeds(setDoc(doc(admin, 'colaboradores', 'joao'), profile));
+    await assertSucceeds(getDoc(doc(user, 'colaboradores', 'joao')));
+    await assertFails(updateDoc(doc(admin, 'colaboradores', 'joao'), { cpf: '00000000000' }));
+    await assertSucceeds(updateDoc(doc(admin, 'colaboradores', 'joao'), { name: 'Joao Atualizado' }));
+    await assertFails(deleteDoc(doc(admin, 'colaboradores', 'joao')));
+  });
+
+  it('aceita comissao somente quando gross, liquido e carteira conferem com o contrato', async () => {
+    await testEnvironment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'loans', 'loan-collab'), {
+        ...validLoan, collaboratorId: 'joao', collaboratorName: 'Joao', collaboratorCommissionPercent: 30,
+      });
+    });
+    const db = testEnvironment.authenticatedContext('admin-1').firestore();
+    const movement = {
+      type: 'PAGAMENTO', amount: 100, grossAmount: 110, collaboratorCommissionPaid: 10,
+      collaboratorId: 'joao', loanId: 'loan-collab', description: 'Pagamento com comissao',
+      date: '2026-01-10T12:00:00.000Z', createdByUid: 'admin-1', recordedAt: serverTimestamp(),
+    };
+    await assertSucceeds(setDoc(doc(db, 'cashMovement', 'payment-collab-1'), {
+      ...movement, operationId: 'payment-collab-1',
+    }));
+    await assertFails(setDoc(doc(db, 'cashMovement', 'payment-collab-2'), {
+      ...movement, operationId: 'payment-collab-2', collaboratorId: 'outro',
+    }));
+    await assertFails(setDoc(doc(db, 'cashMovement', 'payment-collab-3'), {
+      ...movement, operationId: 'payment-collab-3', grossAmount: 111,
+    }));
+  });
+
   it('somente admin pode classificar clientes como dados sandbox', async () => {
     await testEnvironment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();

@@ -78,6 +78,9 @@ export interface CashMovement {
   createdByName?: string;
   operationId?: string;
   discountApplied?: number;
+  grossAmount?: number;
+  collaboratorCommissionPaid?: number;
+  collaboratorId?: string;
   recordedAt?: FirestoreTimestampLike | Date | number | string;
   value?: number;
 }
@@ -164,6 +167,7 @@ export interface Customer {
   archivedByUid?: string;
   archivedByEmail?: string;
   archivedByName?: string;
+  collaboratorId?: string;
   credigrupo?: {
     borrowerId?: string;
     investorId?: string;
@@ -230,6 +234,7 @@ export interface InstallmentPaymentEntry {
   serviceFeePaid: number;
   discountApplied: number;
   totalPaid: number;
+  collaboratorCommissionPaid?: number;
   operationId?: string;
   installmentNumber?: number;
 }
@@ -244,6 +249,7 @@ export interface InterestOnlyRenewalRecord {
   type: 'interest_only_renewal';
   amount: number;
   interestPaid?: number;
+  collaboratorCommissionPaid?: number;
   lateFeePaid?: number;
   lateFeeCarried?: number;
   totalPaid?: number;
@@ -263,6 +269,9 @@ export interface Loan {
   customerId: string;
   customerName: string;
   customerPhone?: string;
+  collaboratorId?: string;
+  collaboratorName?: string;
+  collaboratorCommissionPercent?: number;
   amount: number;
   interestRate: number;
   installmentCount?: number;
@@ -367,6 +376,8 @@ export interface LoanPaymentResult {
   appliedAmount: number;
   unappliedAmount: number;
   discountApplied: number;
+  collaboratorCommissionPaid?: number;
+  cashReceived?: number;
   duplicate: boolean;
 }
 
@@ -388,6 +399,6 @@ export interface CreatedLoanResult {
 
 export type LoanDraft = Omit<Loan, 'id' | 'createdAt'>;
 
-export type View = 'DASHBOARD' | 'CUSTOMERS' | 'LOANS' | 'SIMULATION' | 'REPORTS' | 'AUDIT';
+export type View = 'DASHBOARD' | 'CUSTOMERS' | 'COLLABORATORS' | 'LOANS' | 'SIMULATION' | 'REPORTS' | 'AUDIT';
 
 

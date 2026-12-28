@@ -27,6 +27,9 @@ export interface CashMovementPayload {
   actor?: MovementActor;
   operationId?: string;
   discountApplied?: number;
+  grossAmount?: number;
+  collaboratorCommissionPaid?: number;
+  collaboratorId?: string;
 }
 
 const caixaRef = doc(db, 'settings', 'caixa');
@@ -91,6 +94,9 @@ export const appendCashMovementInTransaction = async (
     loanId: payload.loanId,
     operationId: payload.operationId,
     discountApplied: payload.discountApplied,
+    grossAmount: payload.grossAmount,
+    collaboratorCommissionPaid: payload.collaboratorCommissionPaid,
+    collaboratorId: payload.collaboratorId,
     ...buildMovementActorPayload(payload.actor),
   };
   const sanitizedMovement = sanitizeFirestorePayload(movement);

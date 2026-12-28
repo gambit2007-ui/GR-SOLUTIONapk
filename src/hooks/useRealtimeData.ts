@@ -10,6 +10,7 @@ import { DEFAULT_DAILY_LATE_FEE_RATE } from '../utils/lateFee';
 import { createRealtimeResource, type ResourceSubscription } from '../utils/realtimeResource';
 
 const emptyCustomers: Customer[] = [];
+const emptyCollaborators: Customer[] = [];
 const emptyLoans: Loan[] = [];
 const emptyMovements: CashMovement[] = [];
 const emptySnapshots: MonthlySnapshot[] = [];
@@ -19,6 +20,11 @@ const subscribeCustomers: ResourceSubscription<Customer[]> = (next, fail) => onS
   query(collection(db, 'clientes'), orderBy('createdAt', 'desc')), { includeMetadataChanges: true },
   (snapshot) => next(snapshot.docs.map((item) => parseCustomer(item.id, item.data()))
     .filter((item) => !item.archived && !item.archivedAt), !snapshot.metadata.fromCache), fail,
+);
+const subscribeCollaborators: ResourceSubscription<Customer[]> = (next, fail) => onSnapshot(
+  query(collection(db, 'colaboradores'), orderBy('createdAt', 'desc')), { includeMetadataChanges: true },
+  (snapshot) => next(snapshot.docs.map((item) => parseCustomer(item.id, item.data()))
+    .filter((item) => !item.archived), !snapshot.metadata.fromCache), fail,
 );
 const subscribeLoans: ResourceSubscription<Loan[]> = (next, fail) => onSnapshot(
   query(collection(db, 'loans'), orderBy('startDate', 'desc')), { includeMetadataChanges: true },
@@ -69,17 +75,18 @@ export const useRealtimeData = (user: User | null, options: UseRealtimeDataOptio
   const reload = useCallback(() => setRetry((value) => value + 1), []);
   const { loadCustomers = true, loadLoans = true, loadCashMovements = true, loadMonthlySnapshots = true, onError } = options;
   const customers = useResource(user?.uid, loadCustomers, retry, emptyCustomers, subscribeCustomers, 'clientes', onError);
+  const collaborators = useResource(user?.uid, true, retry, emptyCollaborators, subscribeCollaborators, 'colaboradores', onError);
   const loans = useResource(user?.uid, loadLoans, retry, emptyLoans, subscribeLoans, 'contratos', onError);
   const movements = useResource(user?.uid, loadCashMovements, retry, emptyMovements, subscribeMovements, 'movimentacoes', onError);
   const snapshots = useResource(user?.uid, loadMonthlySnapshots, retry, emptySnapshots, subscribeSnapshots, 'fechamentos', onError);
   const cash = useResource(user?.uid, true, retry, 0, subscribeCash, 'caixa', onError);
   const fees = useResource(user?.uid, true, retry, defaultFees, subscribeFees, 'taxas', onError);
   return {
-    clientes: customers.data, contratos: loans.data, movimentacoes: movements.data,
+    clientes: customers.data, colaboradores: collaborators.data, contratos: loans.data, movimentacoes: movements.data,
     monthlySnapshots: snapshots.data, caixa: cash.data, feeSettings: fees.data,
     isCustomersLoading: customers.status === 'loading',
     cashMovementsStatus: movements.status,
-    statuses: { customers: customers.status, loans: loans.status, movements: movements.status,
+    statuses: { customers: customers.status, collaborators: collaborators.status, loans: loans.status, movements: movements.status,
       snapshots: snapshots.status, cash: cash.status, fees: fees.status },
     reload,
   };

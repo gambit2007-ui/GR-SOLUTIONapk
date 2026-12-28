@@ -46,4 +46,16 @@ describe('criacao de contrato direto', () => {
       dailyChargeDays: [],
     })).toThrow(ApiError);
   });
+
+  it('aceita comissao por contrato direto e rejeita percentual sem colaborador', () => {
+    expect(() => requireDirectLoanDraft({
+      ...directWeeklyLoan, collaboratorId: 'joao', collaboratorCommissionPercent: 30,
+    })).not.toThrow();
+    expect(() => requireDirectLoanDraft({
+      ...directWeeklyLoan, collaboratorCommissionPercent: 30,
+    })).toThrow(ApiError);
+    expect(() => requireDirectLoanDraft({
+      ...directWeeklyLoan, collaboratorId: 'joao', collaboratorCommissionPercent: 100,
+    })).toThrow(ApiError);
+  });
 });

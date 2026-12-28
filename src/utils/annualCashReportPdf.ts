@@ -370,6 +370,7 @@ const buildMonthlySummaries = (
     month.principalRecovered = metrics?.principalRecovered ?? 0;
     month.totalReceived = metrics?.totalPaid ?? 0;
     month.realRevenue = metrics?.taxableRevenue ?? 0;
+    month.operatingExpenses = roundMoney(month.operatingExpenses + Number(metrics?.collaboratorCommissionPaid || 0));
   });
   months.forEach((month) => {
     month.capitalBorrowed = month.loanOutflows;

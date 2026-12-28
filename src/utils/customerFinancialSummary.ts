@@ -145,9 +145,11 @@ export const calculateCustomerFinancialSummary = (
 
       installments.forEach((installment) => {
         const breakdown = getInstallmentPaymentBreakdown(installment);
-        summary.totalReceived = roundMoney(summary.totalReceived + breakdown.totalPaid);
+        summary.totalReceived = roundMoney(summary.totalReceived + breakdown.totalPaid -
+          (installment.paymentEntries || []).reduce((sum, entry) => sum + Number(entry.collaboratorCommissionPaid || 0), 0));
         summary.realProfit = roundMoney(
-          summary.realProfit + breakdown.interestPaid + breakdown.lateFeePaid + breakdown.serviceFeePaid,
+          summary.realProfit + breakdown.interestPaid + breakdown.lateFeePaid + breakdown.serviceFeePaid -
+          (installment.paymentEntries || []).reduce((sum, entry) => sum + Number(entry.collaboratorCommissionPaid || 0), 0),
         );
 
         if (isCancelled || status !== 'ACTIVE') return;
@@ -162,9 +164,9 @@ export const calculateCustomerFinancialSummary = (
       });
 
       (Array.isArray(loan.fiscalPaymentEntries) ? loan.fiscalPaymentEntries : []).forEach((entry) => {
-        summary.totalReceived = roundMoney(summary.totalReceived + Number(entry.totalPaid || 0));
+        summary.totalReceived = roundMoney(summary.totalReceived + Number(entry.totalPaid || 0) - Number(entry.collaboratorCommissionPaid || 0));
         summary.realProfit = roundMoney(
-          summary.realProfit + Number(entry.interestPaid || 0) + Number(entry.lateFeePaid || 0) + Number(entry.serviceFeePaid || 0),
+          summary.realProfit + Number(entry.interestPaid || 0) + Number(entry.lateFeePaid || 0) + Number(entry.serviceFeePaid || 0) - Number(entry.collaboratorCommissionPaid || 0),
         );
       });
 
@@ -173,8 +175,8 @@ export const calculateCustomerFinancialSummary = (
         const lateFeePaid = roundMoney(Number(renewal.lateFeePaid || 0));
         const totalPaid = roundMoney(Number(renewal.totalPaid ?? interestPaid + lateFeePaid));
 
-        summary.totalReceived = roundMoney(summary.totalReceived + totalPaid);
-        summary.realProfit = roundMoney(summary.realProfit + interestPaid + lateFeePaid);
+        summary.totalReceived = roundMoney(summary.totalReceived + totalPaid - Number(renewal.collaboratorCommissionPaid || 0));
+        summary.realProfit = roundMoney(summary.realProfit + interestPaid + lateFeePaid - Number(renewal.collaboratorCommissionPaid || 0));
       });
 
       summary.openAmount = roundMoney(summary.openAmount + loanOpenAmount);

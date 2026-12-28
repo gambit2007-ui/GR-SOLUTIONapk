@@ -49,6 +49,7 @@ import { formatCredigrupoFormalizationStatus } from '../../lib/creditProviders/l
 
 interface LoanSectionProps {
   customers: Customer[];
+  collaborators?: Customer[];
   loans: Loan[];
   isLoadingCustomers?: boolean;
   loansLoadStatus?: DataLoadStatus;
@@ -129,6 +130,7 @@ const describeCredigrupoConfigurationIssues = (issues?: readonly string[]) => {
 
 const LoanSection: React.FC<LoanSectionProps> = ({ 
   customers, 
+  collaborators = [],
   loans, 
   isLoadingCustomers = false,
   loansLoadStatus = 'ready',
@@ -152,6 +154,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
 }) => {
   const buildDefaultFormData = () => ({
     customerId: '',
+    collaboratorId: '',
+    collaboratorCommissionPercent: '',
     amount: '',
     interestRate: '',
     monthlyPaidInterestRate: '',
@@ -600,6 +604,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     setEditingLoanId(loan.id);
     setFormData({
       customerId: loan.customerId,
+      collaboratorId: loan.collaboratorId || '',
+      collaboratorCommissionPercent: loan.collaboratorCommissionPercent == null ? '' : String(loan.collaboratorCommissionPercent),
       amount: String(loan.amount ?? ''),
       interestRate: String(loan.interestRate ?? ''),
       monthlyPaidInterestRate: String(loan.monthlyPaidInterestRate ?? ''),
@@ -930,6 +936,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     if (!customer) return showToast('Selecione um cliente', 'error');
 
     if (formData.formalizationType === 'BANCARIZED') {
+      if (customer.collaboratorId) return showToast('Cliente vinculado a colaborador aceita apenas contrato GR DIRETO', 'error');
       if (editingLoanId) return showToast('Bancarizacao nao pode ser aplicada por edicao', 'error');
       if (!credigrupoEnabled) return showToast('Integracao Credigrupo desativada', 'error');
       if (!bancarizationDraft.simulation) return showToast('Realize e confirme a simulacao oficial', 'error');
@@ -987,6 +994,15 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       return;
     }
 
+    if (formData.collaboratorId && (
+      !Number.isFinite(Number(formData.collaboratorCommissionPercent)) ||
+      Number(formData.collaboratorCommissionPercent) <= 0 ||
+      Number(formData.collaboratorCommissionPercent) >= 100
+    )) {
+      showToast('Informe a comissao do colaborador entre 0 e 100%', 'error');
+      return;
+    }
+
     const installments = calculateInstallments();
     if (!installments.length) {
       showToast('Nao foi possivel calcular as parcelas. Revise os dados.', 'error');
@@ -1003,6 +1019,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       amount: Number(formData.amount),
       interestRate: Number(formData.interestRate),
       customerPhone: customer.phone || '',
+      collaboratorId: formData.collaboratorId || undefined,
+      collaboratorName: collaborators.find((item) => item.id === formData.collaboratorId)?.name,
+      collaboratorCommissionPercent: formData.collaboratorId ? Number(formData.collaboratorCommissionPercent) : undefined,
       interestType: toLegacyInterestType(formData.interestType),
       monthlyPaidInterestRate: isSplitContract ? Number(formData.monthlyPaidInterestRate) : undefined,
       monthlyAccruedInterestRate: isSplitContract ? Number(formData.monthlyAccruedInterestRate) : undefined,
@@ -1074,6 +1093,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           customerId: payload.customerId || customer.id,
           customerName: payload.customerName || customer.name,
           customerPhone: customer.phone || '',
+          collaboratorId: formData.collaboratorId || undefined,
+          collaboratorName: collaborators.find((item) => item.id === formData.collaboratorId)?.name,
+          collaboratorCommissionPercent: formData.collaboratorId ? Number(formData.collaboratorCommissionPercent) : undefined,
           amount: Number(payload.amount || 0),
           interestRate: Number(payload.interestRate || 0),
           interestType: payload.interestType || 'SIMPLES',
@@ -1147,6 +1169,10 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     }
 
     const applyMode: PaymentApplyMode = directApplyMode || activeModal?.applyMode || 'INSTALLMENTS';
+    if (loan.collaboratorId && applyMode === 'REDISTRIBUTE_BALANCE') {
+      showToast('Redivisao ainda nao disponivel para contratos de colaborador', 'error');
+      return;
+    }
     // A direct full payment must not inherit discount from another open modal.
     const parsedDiscount = overrideAmount !== undefined ? 0 : parseMoneyInput(activeModal?.discount || '0');
     if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
@@ -1203,7 +1229,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       });
       clearPaymentOperationId(fingerprint);
 
-      if (result.unappliedAmount > 0.000001) {
+      if (Number(result.collaboratorCommissionPaid || 0) > 0 && !result.duplicate) {
+        showToast(`Pagamento registrado: R$ ${Number(result.cashReceived || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} no caixa GR; R$ ${Number(result.collaboratorCommissionPaid || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} de comissao retida.`, 'success');
+      } else if (result.unappliedAmount > 0.000001) {
         showToast(
           `Pagamento aplicado: R$ ${result.appliedAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}. Excedente nao aplicado: R$ ${result.unappliedAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`,
           'success',
@@ -1507,6 +1535,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                      </span>
                    </div>
                   <p className="text-[9px] text-zinc-500 uppercase tracking-widest break-all">Contrato: {loan.id}</p>
+                  {loan.collaboratorId && <p className="mt-1 text-[9px] text-[#F5D77B] break-words">
+                    Carteira: {loan.collaboratorName || 'Colaborador'} · comissao {loan.collaboratorCommissionPercent}% dos juros recebidos
+                  </p>}
                 </div>
               <div className="flex-1 min-w-[160px]">
                 <p className="text-[9px] font-black text-zinc-500 uppercase tracking-widest mb-1">Valor Emprestado</p>
@@ -2172,7 +2203,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                   >
                     No Saldo Total
                   </button>
-                  <button
+                  {!paymentModalLoan?.collaboratorId && <button
                     type="button"
                     onClick={() => {
                       const pendingCountFromCurrent = paymentModalLoan
@@ -2196,7 +2227,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                     }`}
                   >
                     Redividir
-                  </button>
+                  </button>}
                 </div>
                 {paymentModal.applyMode === 'REDISTRIBUTE_BALANCE' && (
                   <div className="space-y-2 pt-1">
@@ -2391,8 +2422,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                   value={formData.customerId}
                   onChange={e => {
                     const customerId = e.target.value;
-                    setFormData({ ...formData, customerId });
-                    setBancarizationDraft(createDefaultBancarizationDraft(customers.find((item) => item.id === customerId)));
+                    const selectedCustomer = customers.find((item) => item.id === customerId);
+                    setFormData({ ...formData, customerId, collaboratorId: selectedCustomer?.collaboratorId || '', collaboratorCommissionPercent: '' });
+                    setBancarizationDraft(createDefaultBancarizationDraft(selectedCustomer));
                   }}
                 >
                   <option value="">
@@ -2401,6 +2433,29 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                   {customers.map(c => <option key={c.id} value={c.id}>{c.name.toUpperCase()}</option>)}
                 </select>
               </div>
+              {formData.formalizationType === 'DIRECT' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="ml-1 text-[9px] font-black uppercase tracking-widest text-zinc-500">Carteira do colaborador</span>
+                    <select className="w-full rounded-2xl border border-zinc-800 bg-black p-4 text-xs text-white"
+                      value={formData.collaboratorId}
+                      disabled={Boolean(customers.find((item) => item.id === formData.customerId)?.collaboratorId) || Boolean(editingLoanId)}
+                      onChange={(event) => setFormData({ ...formData, collaboratorId: event.target.value, collaboratorCommissionPercent: '' })}>
+                      <option value="">SEM COLABORADOR</option>
+                      {collaborators.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  {formData.collaboratorId && (
+                    <label className="space-y-1">
+                      <span className="ml-1 text-[9px] font-black uppercase tracking-widest text-zinc-500">Comissao sobre juros (%)</span>
+                      <input className="w-full rounded-2xl border border-zinc-800 bg-black p-4 text-xs text-white"
+                        type="number" min="0.01" max="99.99" step="0.01" required
+                        disabled={Boolean(editingLoanId)} value={formData.collaboratorCommissionPercent}
+                        onChange={(event) => setFormData({ ...formData, collaboratorCommissionPercent: event.target.value })} />
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Tipo de Juros</label>

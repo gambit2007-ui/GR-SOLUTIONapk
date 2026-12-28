@@ -61,7 +61,7 @@ describe('estado das leituras financeiras', () => {
 });
 
 describe('bloqueio de telas com dados incompletos', () => {
-  const ready: DataStatuses = { customers: 'ready', loans: 'ready', cash: 'ready', fees: 'ready', movements: 'ready', snapshots: 'ready' };
+  const ready: DataStatuses = { customers: 'ready', collaborators: 'ready', loans: 'ready', cash: 'ready', fees: 'ready', movements: 'ready', snapshots: 'ready' };
   it.each(['loans', 'cash', 'fees', 'movements', 'snapshots'] as const)('bloqueia relatorios quando %s falha', (source) => {
     expect(getViewDataStatus('REPORTS', { ...ready, [source]: 'error' })).toBe('error');
     expect(getViewDataStatus('REPORTS', { ...ready, [source]: 'loading' })).toBe('loading');

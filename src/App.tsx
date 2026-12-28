@@ -32,6 +32,7 @@ import { useAccessControlState } from './hooks/useAccessControlState';
 import { usePaginatedCustomers, usePaginatedLoans } from './hooks/usePaginatedData';
 import { addCashMovement, recalculateCashBalance } from './services/cashService';
 import { archiveCustomer, createCustomer, updateCustomer } from './services/customerService';
+import { createCollaborator, updateCollaborator } from './services/collaboratorService';
 import {
   applyLoanPayment,
   cancelLoan,
@@ -76,7 +77,7 @@ const App: React.FC = () => {
   const [isEnablingAccessControl, setIsEnablingAccessControl] = useState(false);
   const shouldLoadCustomers = currentView === 'LOANS';
   const shouldLoadLoans = currentView !== 'SIMULATION' && currentView !== 'LOANS';
-  const shouldLoadCashMovements = currentView === 'REPORTS' || currentView === 'AUDIT';
+  const shouldLoadCashMovements = currentView === 'REPORTS' || currentView === 'AUDIT' || currentView === 'COLLABORATORS';
   const shouldLoadMonthlySnapshots = currentView === 'REPORTS';
 
   const { user, authLoading, loginLoading, login, logout } = useAuthState();
@@ -88,6 +89,7 @@ const App: React.FC = () => {
   const activeDataUser = !accessControl.loading && accessControl.authorized ? user : null;
   const {
     clientes: realtimeCustomers,
+    colaboradores,
     contratos: realtimeLoans,
     movimentacoes,
     monthlySnapshots,
@@ -383,6 +385,28 @@ const App: React.FC = () => {
     }
   };
 
+  const handleAddCollaborator = async (collaborator: Customer) => {
+    try {
+      await createCollaborator(collaborator);
+      showToast('Colaborador cadastrado com sucesso', 'success');
+    } catch (error) {
+      reportAppError('collaborator.create', error);
+      showToast('Erro ao salvar colaborador', 'error');
+      throw error;
+    }
+  };
+
+  const handleUpdateCollaborator = async (collaborator: Customer) => {
+    try {
+      await updateCollaborator(collaborator);
+      showToast('Colaborador atualizado', 'success');
+    } catch (error) {
+      reportAppError('collaborator.update', error);
+      showToast('Erro ao atualizar colaborador', 'error');
+      throw error;
+    }
+  };
+
   const handleAddLoan = async (loanDraft: LoanDraft): Promise<CreatedLoanResult> => {
     try {
       const createdLoanId = await createLoan(loanDraft, movementActor);
@@ -494,6 +518,7 @@ const App: React.FC = () => {
         return (
           <CustomerSection
             customers={clientes}
+            collaborators={colaboradores}
             loans={contratos}
             isLoadingCustomers={isCustomersLoading}
             customersLoadStatus={paginatedCustomers.status}
@@ -508,10 +533,24 @@ const App: React.FC = () => {
             onDeleteCustomer={handleDeleteCustomer}
           />
         );
+      case 'COLLABORATORS':
+        return <CustomerSection
+          mode="COLLABORATOR"
+          customers={colaboradores}
+          loans={contratos}
+          cashMovements={movimentacoes}
+          customersLoadStatus={dataStatuses.collaborators}
+          dailyLateFeeRate={dailyLateFeeRate}
+          canManageCollaborators={!accessControl.enforced || accessControl.role?.toUpperCase() === 'ADMIN'}
+          onAddCustomer={handleAddCollaborator}
+          onUpdateCustomer={handleUpdateCollaborator}
+          onDeleteCustomer={async () => undefined}
+        />;
       case 'LOANS':
         return (
           <LoanSection
             customers={clientes}
+            collaborators={colaboradores}
             loans={contratos}
             isLoadingCustomers={isCustomersLoading}
             loansLoadStatus={paginatedLoans.status}
@@ -648,6 +687,7 @@ const App: React.FC = () => {
   const navItems = [
     { id: 'DASHBOARD', label: 'Painel', icon: LayoutDashboard },
     { id: 'CUSTOMERS', label: 'Clientes', icon: Users },
+    { id: 'COLLABORATORS', label: 'Colaboradores', icon: Users },
     {
       id: 'LOANS',
       label: 'Contratos',

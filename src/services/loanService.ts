@@ -21,6 +21,7 @@ import { appendCashMovementInTransaction, MovementActor, readCashBalanceInTransa
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import { parseLoan, parseMovementType } from '../utils/domainParsers';
 import { applyLoanPaymentToCurrentLoan, reverseLatestInstallmentPayment } from '../utils/financialEngine';
+import { addCollaboratorCommissionToPayment } from '../utils/collaboratorAccounting';
 import { parseFeeSettings } from './settingsService';
 import { normalizeLoanStatus } from '../utils/loanCompat';
 import { getFinancialMonthKey } from '../utils/dateTime';
@@ -399,18 +400,39 @@ export const updateLoanAndAddMovement = async (
       throw new Error('CONTRATO_ATUALIZADO_POR_OUTRA_OPERACAO');
     }
     const saldoAtual = await readCashBalanceInTransaction(tx);
+    const currentLoan = parseLoan(loanSnap.id, loanSnap.data());
+    let commissionPaid = 0;
+    let renewalHistory = payload.renewalHistory;
+    if (currentLoan.collaboratorId && movementType === 'PAGAMENTO') {
+      const previousIds = new Set((currentLoan.renewalHistory || []).map((entry) => entry.id));
+      const newRecords = (payload.renewalHistory || []).filter((entry) => !previousIds.has(entry.id));
+      if (newRecords.length !== 1 || round2(Number(newRecords[0].totalPaid || 0)) !== round2(movement.amount)) {
+        throw new Error('RENOVACAO_COLABORADOR_INVALIDA');
+      }
+      const rate = Number(currentLoan.collaboratorCommissionPercent || 0);
+      commissionPaid = round2(Number(newRecords[0].interestPaid || 0) * rate / 100);
+      renewalHistory = (payload.renewalHistory || []).map((entry) => entry.id === newRecords[0].id
+        ? { ...entry, collaboratorCommissionPaid: commissionPaid }
+        : entry);
+    }
+    const cashReceived = round2(movement.amount - commissionPaid);
+    if (cashReceived <= 0) throw new Error('COMISSAO_SEM_REPASSE_GR');
 
     await appendCashMovementInTransaction(tx, {
       type: movementType,
-      amount: movement.amount,
+      amount: cashReceived,
       description: movement.description,
       loanId,
       operationId,
+      grossAmount: commissionPaid > 0 ? movement.amount : undefined,
+      collaboratorCommissionPaid: commissionPaid > 0 ? commissionPaid : undefined,
+      collaboratorId: currentLoan.collaboratorId,
       actor: movement.actor,
     }, { currentCashBalance: saldoAtual, movementId: operationId });
 
     tx.update(loanRef, sanitizeFirestorePayload({
       ...payload,
+      renewalHistory,
       version: currentVersion + 1,
       updatedAt: serverTimestamp(),
       ...buildLoanOperationAudit(
@@ -451,9 +473,11 @@ export const applyLoanPayment = async (
       }
       return {
         operationId,
-        appliedAmount: round2(Number(existing.amount || existing.value || 0)),
+        appliedAmount: round2(Number(existing.grossAmount || existing.amount || existing.value || 0)),
         unappliedAmount: 0,
         discountApplied: round2(Number(existing.discountApplied || 0)),
+        collaboratorCommissionPaid: round2(Number(existing.collaboratorCommissionPaid || 0)),
+        cashReceived: round2(Number(existing.amount || existing.value || 0)),
         duplicate: true,
       };
     }
@@ -463,6 +487,9 @@ export const applyLoanPayment = async (
     const feeSettingsSnap = await tx.get(feeSettingsRef);
     const saldoAtual = await readCashBalanceInTransaction(tx);
     const currentLoan = parseLoan(loanSnap.id, loanSnap.data());
+    if (currentLoan.collaboratorId && request.applyMode === 'REDISTRIBUTE_BALANCE') {
+      throw new Error('REDIVISAO_INDISPONIVEL_PARA_COLABORADOR');
+    }
     const feeSettings = feeSettingsSnap.exists() ? parseFeeSettings(feeSettingsSnap.data()) : parseFeeSettings({});
     const processedAt = new Date().toISOString();
     const output = applyLoanPaymentToCurrentLoan(currentLoan, {
@@ -470,6 +497,10 @@ export const applyLoanPayment = async (
       operationId,
       processedAt,
     }, feeSettings.dailyLateFeeRate);
+    const withCommission = addCollaboratorCommissionToPayment(output.loan, operationId);
+    const commissionPaid = withCommission.commissionPaid;
+    const cashReceived = round2(output.appliedAmount - commissionPaid);
+    if (cashReceived <= 0) throw new Error('COMISSAO_SEM_REPASSE_GR');
     const paymentLabel = output.discountApplied > 0 && request.applyMode !== 'EARLY_SETTLEMENT'
       ? `PAGAMENTO COM DESCONTO: ${currentLoan.customerName}`
       : request.applyMode === 'EARLY_SETTLEMENT'
@@ -482,21 +513,24 @@ export const applyLoanPayment = async (
 
     await appendCashMovementInTransaction(tx, {
       type: 'PAGAMENTO',
-      amount: output.appliedAmount,
+      amount: cashReceived,
       description: paymentLabel,
       loanId,
       operationId,
       discountApplied: output.discountApplied,
+      grossAmount: commissionPaid > 0 ? output.appliedAmount : undefined,
+      collaboratorCommissionPaid: commissionPaid > 0 ? commissionPaid : undefined,
+      collaboratorId: currentLoan.collaboratorId,
       actor,
     }, { currentCashBalance: saldoAtual, movementId: operationId });
 
     tx.update(loanRef, sanitizeFirestorePayload({
-      installments: output.loan.installments,
+      installments: withCommission.loan.installments,
       installmentsCount: output.loan.installmentsCount,
       installmentCount: output.loan.installmentCount,
       totalToReturn: output.loan.totalToReturn,
       status: output.loan.status,
-      fiscalPaymentEntries: output.loan.fiscalPaymentEntries,
+      fiscalPaymentEntries: withCommission.loan.fiscalPaymentEntries,
       version: output.loan.version,
       hasFinancialHistory: true,
       updatedAt: serverTimestamp(),
@@ -508,6 +542,8 @@ export const applyLoanPayment = async (
       appliedAmount: output.appliedAmount,
       unappliedAmount: output.unappliedAmount,
       discountApplied: output.discountApplied,
+      collaboratorCommissionPaid: commissionPaid,
+      cashReceived,
       duplicate: false,
     };
   });
@@ -532,7 +568,7 @@ export const reverseLoanPayment = async (
       }
       return {
         operationId,
-        reversedAmount: round2(Number(existing.amount || existing.value || 0)),
+        reversedAmount: round2(Number(existing.grossAmount || existing.amount || existing.value || 0)),
         duplicate: true,
       };
     }
@@ -553,13 +589,18 @@ export const reverseLoanPayment = async (
       processedAt,
       feeSettings.dailyLateFeeRate,
     );
+    const cashReversal = round2(output.reversedAmount - output.reversedCommission);
+    if (cashReversal <= 0) throw new Error('ESTORNO_SEM_REPASSE_GR');
 
     await appendCashMovementInTransaction(tx, {
       type: 'ESTORNO',
-      amount: output.reversedAmount,
+      amount: cashReversal,
       description: `ESTORNO PARCELA ${currentLoan.installments[request.installmentIndex]?.number || request.installmentIndex + 1}: ${currentLoan.customerName}`,
       loanId,
       operationId,
+      grossAmount: output.reversedCommission > 0 ? output.reversedAmount : undefined,
+      collaboratorCommissionPaid: output.reversedCommission > 0 ? output.reversedCommission : undefined,
+      collaboratorId: currentLoan.collaboratorId,
       actor,
     }, { currentCashBalance, movementId: operationId });
 

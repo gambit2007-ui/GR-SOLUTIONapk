@@ -70,6 +70,14 @@ export function requireDirectLoanDraft(draft: LoanDraft | undefined): asserts dr
   if (draft.formalizationType === 'BANCARIZED' || draft.provider === 'CREDIGRUPO') {
     throw new ApiError(400, 'INVALID_LOAN_TYPE', 'Contrato bancarizado usa o fluxo da Credigrupo.');
   }
+  if (draft.collaboratorId !== undefined || draft.collaboratorCommissionPercent !== undefined) {
+    if (!DOCUMENT_ID.test(String(draft.collaboratorId || '')) ||
+      !Number.isFinite(Number(draft.collaboratorCommissionPercent)) ||
+      Number(draft.collaboratorCommissionPercent) <= 0 ||
+      Number(draft.collaboratorCommissionPercent) >= 100) {
+      throw new ApiError(400, 'INVALID_COLLABORATOR_COMMISSION', 'Colaborador e percentual de comissao invalidos.');
+    }
+  }
   if (String(draft.frequency).toUpperCase() === 'DIARIO' &&
     (!Array.isArray(draft.dailyChargeDays) || draft.dailyChargeDays.length === 0 ||
       draft.dailyChargeDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6))) {
@@ -101,12 +109,16 @@ export default async function handler(request: VercelRequest, response: VercelRe
     const cashRef = adminDb.doc('settings/caixa');
     const counterRef = adminDb.doc('settings/contractCounter');
     const customerRef = adminDb.doc(`clientes/${draft.customerId}`);
+    const collaboratorRef = draft.collaboratorId
+      ? adminDb.doc(`colaboradores/${draft.collaboratorId}`)
+      : null;
 
     const created = await adminDb.runTransaction(async (transaction) => {
-      const [customerSnapshot, cashSnapshot, counterSnapshot] = await Promise.all([
+      const [customerSnapshot, cashSnapshot, counterSnapshot, collaboratorSnapshot] = await Promise.all([
         transaction.get(customerRef),
         transaction.get(cashRef),
         transaction.get(counterRef),
+        collaboratorRef ? transaction.get(collaboratorRef) : Promise.resolve(null),
       ]);
       if (!customerSnapshot.exists) throw new ApiError(404, 'CUSTOMER_NOT_FOUND', 'Cliente nao encontrado.');
       if (customerSnapshot.data()?.archived === true || customerSnapshot.data()?.archivedAt) {
@@ -115,6 +127,17 @@ export default async function handler(request: VercelRequest, response: VercelRe
 
       const customerName = String(customerSnapshot.data()?.name || '').trim();
       if (!customerName) throw new ApiError(409, 'CUSTOMER_INVALID', 'Cliente sem nome valido.');
+      const assignedCollaboratorId = String(customerSnapshot.data()?.collaboratorId || '').trim();
+      if (assignedCollaboratorId && assignedCollaboratorId !== draft.collaboratorId) {
+        throw new ApiError(409, 'COLLABORATOR_MISMATCH', 'O contrato deve usar a carteira vinculada ao cliente.');
+      }
+      if (collaboratorRef && (!collaboratorSnapshot?.exists || collaboratorSnapshot.data()?.archived === true)) {
+        throw new ApiError(409, 'COLLABORATOR_NOT_FOUND', 'Colaborador nao encontrado ou inativo.');
+      }
+      const collaboratorName = collaboratorSnapshot?.exists ? String(collaboratorSnapshot.data()?.name || '').trim() : '';
+      if (collaboratorRef && !collaboratorName) {
+        throw new ApiError(409, 'COLLABORATOR_INVALID', 'Colaborador sem nome valido.');
+      }
 
       const requestedNumber = Math.trunc(Number(draft.contractNumber || 0));
       const storedCounter = Number(counterSnapshot.data()?.lastNumber || 0);
@@ -147,6 +170,11 @@ export default async function handler(request: VercelRequest, response: VercelRe
       transaction.create(loanRef, {
         customerId: draft.customerId,
         customerName,
+        ...(collaboratorRef ? {
+          collaboratorId: collaboratorRef.id,
+          collaboratorName,
+          collaboratorCommissionPercent: Number(draft.collaboratorCommissionPercent),
+        } : {}),
         customerPhone: String(draft.customerPhone || ''),
         amount,
         interestRate: Number(draft.interestRate),

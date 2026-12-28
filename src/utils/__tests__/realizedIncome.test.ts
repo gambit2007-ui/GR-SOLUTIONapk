@@ -28,7 +28,7 @@ describe('apuracao de receita compartilhada', () => {
     const result = buildRealizedIncome([loan], cashMovements);
     expect(result.monthly['2026-10']).toBeUndefined();
     expect(result.monthly['2026-11']).toEqual({ principalRecovered: 20, interestReceived: 15,
-      lateFeesReceived: 5, serviceFeesReceived: 2, taxableRevenue: 22, totalPaid: 42 });
+      lateFeesReceived: 5, serviceFeesReceived: 2, taxableRevenue: 22, totalPaid: 42, collaboratorCommissionPaid: 0 });
     const pdf = buildMonthlyCashReportData({ year: 2026, month: 11, loans: [loan], cashMovements, monthlySnapshots: [] });
     expect(pdf.realizedFinancialRevenue).toBe(result.monthly['2026-11'].taxableRevenue);
     expect(pdf.principalRecovered).toBe(result.monthly['2026-11'].principalRecovered);

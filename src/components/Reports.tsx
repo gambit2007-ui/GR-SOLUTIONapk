@@ -90,6 +90,7 @@ interface MonthlyData {
   interestReceived: number;
   lateFeesReceived: number;
   serviceFeesReceived: number;
+  collaboratorCommissionPaid: number;
   operatingExpenses: number;
   operatingResult: number;
   fundingCost: number;
@@ -410,6 +411,7 @@ const Reports: React.FC<ReportsProps> = ({
         serviceFeesReceived: 0,
         taxableRevenue: 0,
         totalPaid: 0,
+        collaboratorCommissionPaid: 0,
       };
       months[key] = {
         key,
@@ -419,7 +421,8 @@ const Reports: React.FC<ReportsProps> = ({
         interestReceived: roundMoney(Number(fiscalMetrics.interestReceived || 0)),
         lateFeesReceived: roundMoney(Number(fiscalMetrics.lateFeesReceived || 0)),
         serviceFeesReceived: roundMoney(Number(fiscalMetrics.serviceFeesReceived || 0)),
-        operatingExpenses: 0,
+        collaboratorCommissionPaid: roundMoney(Number(fiscalMetrics.collaboratorCommissionPaid || 0)),
+        operatingExpenses: roundMoney(Number(fiscalMetrics.collaboratorCommissionPaid || 0)),
         operatingResult: 0,
         fundingCost: 0,
         netProfit: 0,
@@ -1269,6 +1272,10 @@ const Reports: React.FC<ReportsProps> = ({
                           <span className="text-zinc-400">(-) Despesas operacionais</span>
                           <strong className="text-red-400">{formatCurrency(data.operatingExpenses)}</strong>
                         </div>
+                        {data.collaboratorCommissionPaid > 0 && <div className="flex items-center justify-between gap-4 border-b border-zinc-800 pb-2 text-[10px]">
+                          <span className="text-zinc-400">Comissao retida (incluida nas despesas)</span>
+                          <strong className="text-red-400">{formatCurrency(data.collaboratorCommissionPaid)}</strong>
+                        </div>}
                         <div className="flex items-center justify-between gap-4 border-b border-[#BF953F]/30 pb-2 text-[10px]">
                           <span className="font-black text-[#F5D77B]">(=) Lucro operacional</span>
                           <strong className={data.operatingResult >= 0 ? 'text-blue-400' : 'text-red-400'}>{formatCurrency(data.operatingResult)}</strong>
