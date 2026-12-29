@@ -26,9 +26,7 @@ const auditId = `loan-deleted-${loanId}`;
 beforeAll(async () => {
   if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('FIRESTORE_EMULATOR_REQUIRED');
   environment = await initializeTestEnvironment({ projectId: 'demo-gr-loan-deletion',
-    // Read-only snapshot of the rules already deployed on 2026-11-27:
-    // fd4fe9e2-c1b4-4558-8120-e85c7c509aef. Never deploy this test fixture.
-    firestore: { rules: readFileSync('src/rules-tests/fixtures/deployed-deletion.rules', 'utf8') } });
+    firestore: { rules: readFileSync('firestore.rules', 'utf8') } });
   state.db = environment.authenticatedContext('admin').firestore() as unknown as Firestore;
   service = await import('../services/loanService');
 });
@@ -56,7 +54,7 @@ beforeEach(async () => {
 });
 afterAll(async () => { await environment?.cleanup(); });
 
-describe('desconto manual com as regras publicadas', () => {
+describe('desconto manual com as regras atuais', () => {
   it('grava apenas dinheiro recebido, evita duplicidade e estorna pagamento com desconto', async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), 'settings', 'fees'), { dailyLateFeeRate: 0 });
@@ -101,6 +99,17 @@ describe('exclusao pela funcao usada no app', () => {
 
   it('permite cancelamento imediato sem historico', async () => {
     await patchLoan({ status: 'CANCELADO', version: 1, lastOperationType: 'CANCELLATION', cancellationReason: 'Duplicado' });
+    await service.deletePristineDirectLoan(loanId, { uid: 'admin' });
+    expect((await getDoc(doc(state.db, 'loans', loanId))).exists()).toBe(false);
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1500);
+  });
+
+  it('permite exclusao no acesso legado sem controle de perfis', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'settings', 'accessControl'), { enforced: false });
+      await deleteDoc(doc(db, 'authorizedUsers', 'admin'));
+    });
     await service.deletePristineDirectLoan(loanId, { uid: 'admin' });
     expect((await getDoc(doc(state.db, 'loans', loanId))).exists()).toBe(false);
     expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1500);

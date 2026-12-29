@@ -1660,15 +1660,19 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                 >
                   <Ban size={16} />
                 </button>
-                {canDeletePristineDirectLoan && (
+                {isAdmin && !isBancarized && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (!canDeletePristineDirectLoan) {
+                        showToast('Exclusao disponivel apenas para contrato recem-criado, sem pagamentos ou historico financeiro.', 'error');
+                        return;
+                      }
                       void handleDeletePristineDirectLoan(loan);
                     }}
                     disabled={deletingLoanId !== null}
-                    className="h-[42px] w-[42px] shrink-0 rounded-xl bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-black transition-all flex items-center justify-center disabled:bg-zinc-900 disabled:text-zinc-700 disabled:cursor-not-allowed"
-                    title="Excluir contrato direto sem recebimentos"
+                    className={`h-[42px] w-[42px] shrink-0 rounded-xl transition-all flex items-center justify-center disabled:bg-zinc-900 disabled:text-zinc-700 disabled:cursor-not-allowed ${canDeletePristineDirectLoan ? 'bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-black' : 'bg-zinc-900 text-zinc-500'}`}
+                    title={canDeletePristineDirectLoan ? 'Excluir contrato direto sem recebimentos' : 'Exclusao bloqueada: contrato nao atende aos criterios de seguranca'}
                     aria-label="Excluir contrato direto sem recebimentos"
                   >
                     {deletingLoanId === loan.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}

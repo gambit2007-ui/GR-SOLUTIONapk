@@ -563,7 +563,7 @@ const App: React.FC = () => {
             onUpdateLoan={handleUpdateLoan}
             onCancelLoan={handleCancelLoan}
             onDeletePristineDirectLoan={handleDeletePristineDirectLoan}
-            isAdmin={accessControl.role?.toUpperCase() === 'ADMIN'}
+            isAdmin={!accessControl.enforced || accessControl.role?.toUpperCase() === 'ADMIN'}
             showToast={showToast}
             initialExpandedLoanId={selectedLoanId}
             currentActor={movementActor}

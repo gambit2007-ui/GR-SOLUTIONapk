@@ -14,7 +14,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const PROJECT_ID = 'demo-gr-solution-rules';
 
@@ -169,7 +169,7 @@ describe('firestore.rules', () => {
     }));
   });
 
-  it('permite ao admin excluir contrato direto intacto com estorno e auditoria atomicos', async () => {
+  it('permite ao admin excluir contrato direto intacto com retirada e auditoria atomicas', async () => {
     await testEnvironment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, 'settings', 'accessControl'), { enforced: true });
@@ -192,7 +192,6 @@ describe('firestore.rules', () => {
     const admin = testEnvironment.authenticatedContext('admin-1').firestore();
     const loanRef = doc(admin, 'loans', 'loan-deleteable');
     const originalRef = doc(admin, 'cashMovement', 'loan-created-loan-deleteable');
-    const reversalRef = doc(admin, 'cashMovement', 'loan-deletion-reversal-loan-deleteable');
     const auditRef = doc(admin, 'financialAuditEvents', 'loan-deleted-loan-deleteable');
     const cashRef = doc(admin, 'settings', 'caixa');
 
@@ -200,31 +199,26 @@ describe('firestore.rules', () => {
       await tx.get(loanRef);
       await tx.get(originalRef);
       await tx.get(cashRef);
-      tx.set(reversalRef, {
-        type: 'ENTRADA', amount: 100, value: 100,
-        description: 'ESTORNO: EXCLUSAO DE CONTRATO 2026001', date: '2026-01-01T12:00:00.000Z',
-        loanId: loanRef.id, operationId: reversalRef.id,
-        createdByUid: 'admin-1', recordedAt: serverTimestamp(),
-      });
       tx.set(cashRef, {
-        value: 0, lastMovementId: reversalRef.id,
+        value: 0, lastMovementId: originalRef.id, lastOperationType: 'LOAN_DELETED', lastLoanId: loanRef.id,
         updatedByUid: 'admin-1', updatedAt: serverTimestamp(),
       }, { merge: true });
       tx.set(auditRef, {
         id: auditRef.id, type: 'LOAN_DELETION', loanId: loanRef.id,
-        originalMovementId: originalRef.id, reversalMovementId: reversalRef.id,
+        originalMovementId: originalRef.id, removedMovementIds: [originalRef.id],
         amount: 100, previousCash: -100, newCash: 0,
         actorUid: 'admin-1', recordedAt: serverTimestamp(),
       });
+      tx.delete(originalRef);
       tx.delete(loanRef);
     }));
 
-    await assertSucceeds(getDoc(originalRef));
-    await assertSucceeds(getDoc(reversalRef));
-    await assertSucceeds(getDoc(auditRef));
+    expect((await getDoc(originalRef)).exists()).toBe(false);
+    expect((await getDoc(loanRef)).exists()).toBe(false);
+    expect((await getDoc(auditRef)).exists()).toBe(true);
   });
 
-  it('permite ao admin excluir contrato direto cancelado sem recebimentos com estorno e auditoria atomicos', async () => {
+  it('permite ao admin excluir contrato cancelado sem recebimentos com retirada e auditoria atomicas', async () => {
     await testEnvironment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
       await setDoc(doc(db, 'settings', 'accessControl'), { enforced: true });
@@ -235,6 +229,7 @@ describe('firestore.rules', () => {
         version: 1,
         lastOperationId: 'cancellation-loan-cancelled-deleteable',
         lastOperationType: 'CANCELLATION',
+        cancellationReason: 'Contrato duplicado',
       });
       await setDoc(doc(db, 'cashMovement', 'loan-created-loan-cancelled-deleteable'), {
         type: 'RETIRADA', amount: 100, value: 100,
@@ -248,7 +243,6 @@ describe('firestore.rules', () => {
     const admin = testEnvironment.authenticatedContext('admin-1').firestore();
     const loanRef = doc(admin, 'loans', 'loan-cancelled-deleteable');
     const originalRef = doc(admin, 'cashMovement', 'loan-created-loan-cancelled-deleteable');
-    const reversalRef = doc(admin, 'cashMovement', 'loan-deletion-reversal-loan-cancelled-deleteable');
     const auditRef = doc(admin, 'financialAuditEvents', 'loan-deleted-loan-cancelled-deleteable');
     const cashRef = doc(admin, 'settings', 'caixa');
 
@@ -256,28 +250,23 @@ describe('firestore.rules', () => {
       await tx.get(loanRef);
       await tx.get(originalRef);
       await tx.get(cashRef);
-      tx.set(reversalRef, {
-        type: 'ENTRADA', amount: 100, value: 100,
-        description: 'ESTORNO: EXCLUSAO DE CONTRATO 2026001', date: '2026-01-01T12:00:00.000Z',
-        loanId: loanRef.id, operationId: reversalRef.id,
-        createdByUid: 'admin-1', recordedAt: serverTimestamp(),
-      });
       tx.set(cashRef, {
-        value: 0, lastMovementId: reversalRef.id,
+        value: 0, lastMovementId: originalRef.id, lastOperationType: 'LOAN_DELETED', lastLoanId: loanRef.id,
         updatedByUid: 'admin-1', updatedAt: serverTimestamp(),
       }, { merge: true });
       tx.set(auditRef, {
         id: auditRef.id, type: 'LOAN_DELETION', loanId: loanRef.id,
-        originalMovementId: originalRef.id, reversalMovementId: reversalRef.id,
+        originalMovementId: originalRef.id, removedMovementIds: [originalRef.id],
         amount: 100, previousCash: -100, newCash: 0,
         actorUid: 'admin-1', recordedAt: serverTimestamp(),
       });
+      tx.delete(originalRef);
       tx.delete(loanRef);
     }));
 
-    await assertSucceeds(getDoc(originalRef));
-    await assertSucceeds(getDoc(reversalRef));
-    await assertSucceeds(getDoc(auditRef));
+    expect((await getDoc(originalRef)).exists()).toBe(false);
+    expect((await getDoc(loanRef)).exists()).toBe(false);
+    expect((await getDoc(auditRef)).exists()).toBe(true);
   });
 
   it('bloqueia exclusao de contrato direto para usuario sem permissao ADMIN', async () => {

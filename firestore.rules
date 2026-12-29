@@ -183,7 +183,11 @@ service cloud.firestore {
         data.get('version', 0) == 0 &&
         data.lastOperationType == 'LOAN_CREATED' &&
         data.lastOperationId == 'loan-created-' + loanId;
-      let isCancelledLoan = data.status in ['CANCELADO', 'CANCELLED'];
+      let isCancelledLoan = data.status in ['CANCELADO', 'CANCELLED'] &&
+        data.get('version', 0) == 1 &&
+        data.get('lastOperationType', '') == 'CANCELLATION' &&
+        data.get('cancellationReason', '') is string &&
+        data.get('cancellationReason', '').size() > 0;
       return data.get('formalizationType', 'DIRECT') != 'BANCARIZED' &&
         data.get('provider', 'GR') != 'CREDIGRUPO' &&
         data.get('hasFinancialHistory', false) == false &&
@@ -191,6 +195,7 @@ service cloud.firestore {
         data.get('fiscalPaymentEntries', []).size() == 0 &&
         data.get('renewalHistory', []).size() == 0 &&
         data.get('renewCount', 0) == 0 &&
+        data.get('maxHistoricalOverdueDays', 0) == 0 &&
         (isPristineActiveLoan || isCancelledLoan);
     }
 
@@ -204,24 +209,14 @@ service cloud.firestore {
         get(movementPath).data.operationId == movementId;
     }
 
-    function validLoanDeletionReversal(loanId, loanData) {
-      let reversalId = 'loan-deletion-reversal-' + loanId;
-      let reversalPath = /databases/$(database)/documents/cashMovement/$(reversalId);
-      return existsAfter(reversalPath) &&
-        getAfter(reversalPath).data.type == 'ENTRADA' &&
-        getAfter(reversalPath).data.amount == loanData.amount &&
-        getAfter(reversalPath).data.loanId == loanId &&
-        getAfter(reversalPath).data.operationId == reversalId &&
-        getAfter(reversalPath).data.createdByUid == request.auth.uid &&
-        getAfter(reversalPath).data.recordedAt == request.time;
-    }
-
     function validLoanDeletionCashUpdate(loanId, loanData) {
       let cashPath = /databases/$(database)/documents/settings/caixa;
-      let reversalId = 'loan-deletion-reversal-' + loanId;
+      let movementId = 'loan-created-' + loanId;
       return exists(cashPath) &&
         existsAfter(cashPath) &&
-        getAfter(cashPath).data.lastMovementId == reversalId &&
+        getAfter(cashPath).data.lastMovementId == movementId &&
+        getAfter(cashPath).data.lastOperationType == 'LOAN_DELETED' &&
+        getAfter(cashPath).data.lastLoanId == loanId &&
         getAfter(cashPath).data.updatedByUid == request.auth.uid &&
         getAfter(cashPath).data.updatedAt == request.time &&
         getAfter(cashPath).data.value >= get(cashPath).data.get('value', 0) + loanData.amount - 0.001 &&
@@ -236,7 +231,7 @@ service cloud.firestore {
         getAfter(auditPath).data.type == 'LOAN_DELETION' &&
         getAfter(auditPath).data.loanId == loanId &&
         getAfter(auditPath).data.originalMovementId == 'loan-created-' + loanId &&
-        getAfter(auditPath).data.reversalMovementId == 'loan-deletion-reversal-' + loanId &&
+        getAfter(auditPath).data.removedMovementIds == ['loan-created-' + loanId] &&
         getAfter(auditPath).data.amount == loanData.amount &&
         getAfter(auditPath).data.previousCash == get(/databases/$(database)/documents/settings/caixa).data.get('value', 0) &&
         getAfter(auditPath).data.newCash == getAfter(/databases/$(database)/documents/settings/caixa).data.value &&
@@ -245,11 +240,26 @@ service cloud.firestore {
     }
 
     function validPristineDirectLoanDeletion(loanId) {
+      let movementId = 'loan-created-' + loanId;
+      let movementPath = /databases/$(database)/documents/cashMovement/$(movementId);
       return isDeletableDirectLoan(resource.data, loanId) &&
         validOriginalLoanWithdrawal(loanId, resource.data) &&
-        validLoanDeletionReversal(loanId, resource.data) &&
+        !existsAfter(movementPath) &&
         validLoanDeletionCashUpdate(loanId, resource.data) &&
         validLoanDeletionAudit(loanId, resource.data);
+    }
+
+    function validLoanDeletionCashWrite() {
+      let loanId = request.resource.data.get('lastLoanId', '');
+      let loanPath = /databases/$(database)/documents/loans/$(loanId);
+      let movementId = 'loan-created-' + loanId;
+      let movementPath = /databases/$(database)/documents/cashMovement/$(movementId);
+      return loanId is string && loanId.size() > 0 &&
+        exists(loanPath) && !existsAfter(loanPath) &&
+        isDeletableDirectLoan(get(loanPath).data, loanId) &&
+        validOriginalLoanWithdrawal(loanId, get(loanPath).data) &&
+        !existsAfter(movementPath) &&
+        validLoanDeletionCashUpdate(loanId, get(loanPath).data);
     }
 
     function validContractCounterUpdate() {
@@ -325,7 +335,15 @@ service cloud.firestore {
           )
         );
       allow update: if false;
-      allow delete: if false;
+      allow delete: if isAdmin() &&
+        resource.data.loanId is string &&
+        resource.data.operationId == movementId &&
+        movementId == 'loan-created-' + resource.data.loanId &&
+        exists(/databases/$(database)/documents/loans/$(resource.data.loanId)) &&
+        isDeletableDirectLoan(get(/databases/$(database)/documents/loans/$(resource.data.loanId)).data, resource.data.loanId) &&
+        validOriginalLoanWithdrawal(resource.data.loanId, get(/databases/$(database)/documents/loans/$(resource.data.loanId)).data) &&
+        !existsAfter(/databases/$(database)/documents/loans/$(resource.data.loanId)) &&
+        validLoanDeletionCashUpdate(resource.data.loanId, get(/databases/$(database)/documents/loans/$(resource.data.loanId)).data);
     }
 
     match /financialAuditEvents/{eventId} {
@@ -344,14 +362,16 @@ service cloud.firestore {
           request.resource.data.loanId,
           get(/databases/$(database)/documents/loans/$(request.resource.data.loanId)).data
         ) &&
-        validLoanDeletionReversal(
-          request.resource.data.loanId,
-          get(/databases/$(database)/documents/loans/$(request.resource.data.loanId)).data
-        ) &&
+        !existsAfter(/databases/$(database)/documents/cashMovement/$(request.resource.data.originalMovementId)) &&
         validLoanDeletionCashUpdate(
           request.resource.data.loanId,
           get(/databases/$(database)/documents/loans/$(request.resource.data.loanId)).data
-        );
+        ) &&
+        request.resource.data.originalMovementId == 'loan-created-' + request.resource.data.loanId &&
+        request.resource.data.removedMovementIds == [request.resource.data.originalMovementId] &&
+        request.resource.data.amount == get(/databases/$(database)/documents/loans/$(request.resource.data.loanId)).data.amount &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.recordedAt == request.time;
       allow update, delete: if false;
     }
 
@@ -365,7 +385,7 @@ service cloud.firestore {
     match /settings/{documentId} {
       allow read: if isAuthorized();
       allow write: if documentId == 'caixa' && isAuthorized() &&
-        (validLedgerCashUpdate() || validAdminCashReconciliation());
+        (validLedgerCashUpdate() || validAdminCashReconciliation() || (isAdmin() && validLoanDeletionCashWrite()));
       allow write: if documentId == 'contractCounter' && isAuthorized() && validContractCounterUpdate();
       allow write: if documentId == 'fees' && isAdmin();
     }
