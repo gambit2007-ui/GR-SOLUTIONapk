@@ -104,6 +104,26 @@ describe('exclusao pela funcao usada no app', () => {
     expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1500);
   });
 
+  it('exclui contrato editado sem pagamentos, recompondo apenas a retirada original', async () => {
+    await service.updateLoan(loanId, { notes: 'Correcao antes do primeiro pagamento' }, { uid: 'admin' });
+    const edited = (await getDoc(doc(state.db, 'loans', loanId))).data();
+    expect(edited).toMatchObject({ version: 1, lastOperationType: 'CONTRACT_EDIT', paidAmount: 0 });
+    await service.deletePristineDirectLoan(loanId, { uid: 'admin' });
+    expect((await getDoc(doc(state.db, 'loans', loanId))).exists()).toBe(false);
+    expect((await getDoc(doc(state.db, 'cashMovement', originalId))).exists()).toBe(false);
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1500);
+    expect((await getDoc(doc(state.db, 'financialAuditEvents', auditId))).data()?.previousVersion).toBe(1);
+  });
+
+  it('exclui contrato editado e cancelado sem pagamentos', async () => {
+    await service.updateLoan(loanId, { notes: 'Correcao' }, { uid: 'admin' });
+    await service.cancelLoan(loanId, { uid: 'admin' }, 'Criado por engano');
+    expect((await getDoc(doc(state.db, 'loans', loanId))).data()).toMatchObject({ version: 2, lastOperationType: 'CANCELLATION' });
+    await service.deletePristineDirectLoan(loanId, { uid: 'admin' });
+    expect((await getDoc(doc(state.db, 'loans', loanId))).exists()).toBe(false);
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1500);
+  });
+
   it('permite exclusao no acesso legado sem controle de perfis', async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       const db = context.firestore();
@@ -118,12 +138,20 @@ describe('exclusao pela funcao usada no app', () => {
   it.each([
     { paidAmount: 10 }, { hasFinancialHistory: true }, { renewCount: 1 },
     { renewalHistory: [{ amount: 30 }] }, { fiscalPaymentEntries: [{ legacy: true }] },
-    { maxHistoricalOverdueDays: 1 }, { version: 1, lastOperationType: 'CONTRACT_EDIT' },
-    { status: 'CANCELADO', version: 2, lastOperationType: 'CANCELLATION', cancellationReason: 'Duplicado' },
+    { maxHistoricalOverdueDays: 1 }, { version: 1, lastOperationType: 'LOAN_CREATED' },
+    { status: 'CANCELADO', version: 2, lastOperationType: 'CONTRACT_EDIT', cancellationReason: 'Duplicado' },
     { installments: [{ number: 1, amount: 1300, status: 'PENDENTE', paymentEntries: [{ legacy: true }] }] },
     { installments: [{ number: 1, amount: 1300, status: 'PAGO', paidAmount: 0 }] },
   ])('bloqueia historico ou alteracao anterior: %j', async (data) => {
     await patchLoan(data);
+    await expect(service.deletePristineDirectLoan(loanId, { uid: 'admin' })).rejects.toThrow('CONTRATO_NAO_ELEGIVEL');
+    await expectUnchanged();
+  });
+
+  it('continua bloqueando historico de parcela mesmo apos edicao', async () => {
+    await service.updateLoan(loanId, { notes: 'Correcao' }, { uid: 'admin' });
+    await patchLoan({ installments: [{ number: 1, amount: 1300, dueDate: '2026-11-27', status: 'PENDENTE', paidAmount: 0,
+      paymentEntries: [{ amount: 100 }] }] });
     await expect(service.deletePristineDirectLoan(loanId, { uid: 'admin' })).rejects.toThrow('CONTRATO_NAO_ELEGIVEL');
     await expectUnchanged();
   });

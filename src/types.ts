@@ -318,6 +318,7 @@ export interface Loan {
   lastOperationByEmail?: string;
   lastOperationByName?: string;
   hasFinancialHistory?: boolean;
+  maxHistoricalOverdueDays?: number;
   formalizationType?: FormalizationType;
   provider?: LoanProvider;
   fundingSource?: FundingSourceType;

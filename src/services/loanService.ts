@@ -255,7 +255,7 @@ export const cancelLoan = async (
 };
 
 /**
- * Deletes an untouched or cancelled direct contract without financial history.
+ * Deletes a direct contract without financial history, including one edited before payment.
  * Removes only its original withdrawal, restoring cash atomically. The separate
  * immutable audit event retains the technical evidence; no reversal is created.
  */
@@ -297,16 +297,17 @@ export const deletePristineDirectLoan = async (loanId: string, actor?: MovementA
     if (typeof cashBalance !== 'number' || !Number.isFinite(cashBalance)) throw new Error('SALDO_CAIXA_INVALIDO');
     const loan = parseLoan(loanSnapshot.id, loanSnapshot.data());
     const isDirectLoan = loan.formalizationType !== 'BANCARIZED' && loan.provider !== 'CREDIGRUPO';
-    const isPristineActiveLoan =
+    const isActiveWithoutFinancialHistory =
       ['ATIVO', 'ACTIVE'].includes(String(rawLoan.status)) &&
-      Number(loan.version || 0) === 0 &&
-      loan.lastOperationType === 'LOAN_CREATED' &&
-      loan.lastOperationId === originalMovementId;
+      ((Number(loan.version || 0) === 0 &&
+        loan.lastOperationType === 'LOAN_CREATED' &&
+        loan.lastOperationId === originalMovementId) ||
+       (Number(loan.version || 0) > 0 && loan.lastOperationType === 'CONTRACT_EDIT'));
     const isCancelledWithoutFinancialHistory = normalizeLoanStatus(loan.status) === 'CANCELLED' &&
-      Number(loan.version || 0) === 1 && loan.lastOperationType === 'CANCELLATION' &&
+      Number(loan.version || 0) >= 1 && loan.lastOperationType === 'CANCELLATION' &&
       Boolean(loan.cancellationReason?.trim());
     if (!isDirectLoan) throw new Error('CONTRATO_BANCARIZADO_NAO_PODE_SER_EXCLUIDO');
-    if ((!isPristineActiveLoan && !isCancelledWithoutFinancialHistory) || hasFinancialHistory(loan) || hasRawHistory ||
+    if ((!isActiveWithoutFinancialHistory && !isCancelledWithoutFinancialHistory) || hasFinancialHistory(loan) || hasRawHistory ||
       Number(rawLoan.maxHistoricalOverdueDays || 0) !== 0) {
       throw new Error('CONTRATO_NAO_ELEGIVEL_PARA_EXCLUSAO_SEGURA');
     }

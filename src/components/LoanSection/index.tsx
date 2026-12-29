@@ -1499,22 +1499,24 @@ const LoanSection: React.FC<LoanSectionProps> = ({
             loanInstallments.some((inst) => getRemainingInstallmentValue(inst) > 0);
           const canInterestOnlyRenew = !isBancarized && canLoanRenewWithInterestOnly(loan);
           const canChargeLoan = resolvedLoanStatus === 'ACTIVE' && totalRemainingLoanAmount > 0;
-          const isPristineActiveDirectLoan =
+          const isActiveDirectLoanWithoutFinancialHistory =
             resolvedLoanStatus === 'ACTIVE' &&
-            Number(loan.version || 0) === 0 &&
-            loan.lastOperationType === 'LOAN_CREATED' &&
-            loan.lastOperationId === `loan-created-${loan.id}`;
+            ((Number(loan.version || 0) === 0 &&
+              loan.lastOperationType === 'LOAN_CREATED' &&
+              loan.lastOperationId === `loan-created-${loan.id}`) ||
+             (Number(loan.version || 0) > 0 && loan.lastOperationType === 'CONTRACT_EDIT'));
           const isCancelledDirectLoan = resolvedLoanStatus === 'CANCELLED' &&
-            Number(loan.version || 0) === 1 && loan.lastOperationType === 'CANCELLATION' &&
+            Number(loan.version || 0) >= 1 && loan.lastOperationType === 'CANCELLATION' &&
             Boolean(loan.cancellationReason?.trim());
           const canDeletePristineDirectLoan = isAdmin &&
             !isBancarized &&
-            (isPristineActiveDirectLoan || isCancelledDirectLoan) &&
+            (isActiveDirectLoanWithoutFinancialHistory || isCancelledDirectLoan) &&
             !loan.hasFinancialHistory &&
             Number(loan.paidAmount || 0) === 0 &&
             (!Array.isArray(loan.fiscalPaymentEntries) || loan.fiscalPaymentEntries.length === 0) &&
             (!Array.isArray(loan.renewalHistory) || loan.renewalHistory.length === 0) &&
             Number(loan.renewCount || 0) === 0 &&
+            Number(loan.maxHistoricalOverdueDays || 0) === 0 &&
             !hasFinancialHistory;
 
           return (
@@ -1665,7 +1667,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                     onClick={(e) => {
                       e.stopPropagation();
                       if (!canDeletePristineDirectLoan) {
-                        showToast('Exclusao disponivel apenas para contrato recem-criado, sem pagamentos ou historico financeiro.', 'error');
+                        showToast('Exclusao disponivel apenas para contrato sem pagamentos ou historico financeiro.', 'error');
                         return;
                       }
                       void handleDeletePristineDirectLoan(loan);

@@ -179,12 +179,14 @@ service cloud.firestore {
     }
 
     function isDeletableDirectLoan(data, loanId) {
-      let isPristineActiveLoan = data.status in ['ATIVO', 'ACTIVE'] &&
-        data.get('version', 0) == 0 &&
-        data.lastOperationType == 'LOAN_CREATED' &&
-        data.lastOperationId == 'loan-created-' + loanId;
+      let isActiveWithoutFinancialHistory = data.status in ['ATIVO', 'ACTIVE'] && (
+        (data.get('version', 0) == 0 &&
+          data.lastOperationType == 'LOAN_CREATED' &&
+          data.lastOperationId == 'loan-created-' + loanId) ||
+        (data.get('version', 0) > 0 && data.get('lastOperationType', '') == 'CONTRACT_EDIT')
+      );
       let isCancelledLoan = data.status in ['CANCELADO', 'CANCELLED'] &&
-        data.get('version', 0) == 1 &&
+        data.get('version', 0) >= 1 &&
         data.get('lastOperationType', '') == 'CANCELLATION' &&
         data.get('cancellationReason', '') is string &&
         data.get('cancellationReason', '').size() > 0;
@@ -196,7 +198,7 @@ service cloud.firestore {
         data.get('renewalHistory', []).size() == 0 &&
         data.get('renewCount', 0) == 0 &&
         data.get('maxHistoricalOverdueDays', 0) == 0 &&
-        (isPristineActiveLoan || isCancelledLoan);
+        (isActiveWithoutFinancialHistory || isCancelledLoan);
     }
 
     function validOriginalLoanWithdrawal(loanId, loanData) {

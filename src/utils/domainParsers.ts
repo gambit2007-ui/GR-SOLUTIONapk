@@ -386,6 +386,7 @@ export const parseLoan = (id: string, raw: unknown): Loan => {
     lastOperationByEmail: toOptionalString(payload.lastOperationByEmail),
     lastOperationByName: toOptionalString(payload.lastOperationByName),
     hasFinancialHistory: payload.hasFinancialHistory === true,
+    maxHistoricalOverdueDays: toNumber(payload.maxHistoricalOverdueDays, 0),
     formalizationType,
     provider,
     funding: funding && toOptionalString(funding.investorId)
