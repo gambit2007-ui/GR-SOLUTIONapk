@@ -184,7 +184,6 @@ const App: React.FC = () => {
       await updateLoan(loanId, payload, movementActor);
     } catch (error: unknown) {
       reportAppError('loan.update', error);
-      showToast('Erro ao atualizar contrato', 'error');
       throw error;
     }
   };

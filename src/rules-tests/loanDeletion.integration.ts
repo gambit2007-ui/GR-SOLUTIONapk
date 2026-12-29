@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, deleteDoc, type Firestore } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toEditableLoanTerms } from '../utils/loanEditPayload';
 
 const state = vi.hoisted(() => ({ db: null as unknown as Firestore,
   afterLedgerRead: undefined as (() => Promise<void>) | undefined }));
@@ -53,6 +54,24 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => { await environment?.cleanup(); });
+
+describe('edicao da data em contrato direto antigo', () => {
+  it('nao altera a origem do capital, principal ou caixa ao mudar vencimento', async () => {
+    const editedTerms = {
+      amount: 1000, interestRate: 30, startDate: '2026-12-05', dueDate: '2026-12-05',
+      installments: [{ number: 1, amount: 1300, dueDate: '2026-12-05', status: 'PENDENTE' as const, paidAmount: 0 }],
+      funding: { source: 'GR' as const, investorId: 'GR-SOLUTION', investorName: 'GR Solutions' },
+    };
+    await expect(service.updateLoan(loanId, editedTerms, { uid: 'admin' })).rejects.toMatchObject({ code: 'permission-denied' });
+    await service.updateLoan(loanId, toEditableLoanTerms(editedTerms), { uid: 'admin' });
+
+    const saved = (await getDoc(doc(state.db, 'loans', loanId))).data();
+    expect(saved).toMatchObject({ amount: 1000, startDate: '2026-12-05', dueDate: '2026-12-05', version: 1 });
+    expect(saved?.funding).toBeUndefined();
+    expect(saved?.installments[0].dueDate).toBe('2026-12-05');
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(500);
+  });
+});
 
 describe('desconto manual com as regras atuais', () => {
   it('grava apenas dinheiro recebido, evita duplicidade e estorna pagamento com desconto', async () => {

@@ -24,6 +24,7 @@ import {
 import { buildInstallmentDueDate, getLocalISODate } from '../../utils/dateTime';
 import { calculateInstallmentLateFee } from '../../utils/lateFee';
 import { normalizeSearchText } from '../../utils/search';
+import { toEditableLoanTerms } from '../../utils/loanEditPayload';
 import { buildOverdueCustomerCards } from '../../utils/overdueCustomers';
 import {
   buildEarlySettlementQuote,
@@ -114,6 +115,19 @@ const isStaleAssetError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error || '');
   return /dynamically imported module|importing a module script|loading chunk|failed to fetch/i.test(message);
 };
+
+const hasRecordedFinancialHistory = (loan: Loan): boolean => (
+  loan.hasFinancialHistory === true ||
+  Number(loan.paidAmount || 0) > 0 ||
+  Number(loan.renewCount || 0) > 0 ||
+  Boolean(loan.fiscalPaymentEntries?.length || loan.renewalHistory?.length) ||
+  loan.installments.some((installment) => (
+    installmentPaidAmount(installment) > 0 ||
+    normalizeInstallmentStatus(installment.status) === 'PAID' ||
+    Boolean(installment.paymentBreakdown) ||
+    Boolean(installment.paymentEntries?.length)
+  ))
+);
 
 const describeCredigrupoConfigurationIssues = (issues?: readonly string[]) => {
   if (!issues?.length) return '';
@@ -593,11 +607,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       showToast('Contratos bancarizados sao atualizados pela Credigrupo', 'error');
       return;
     }
-    const hasPaidInstallment = (Array.isArray(loan.installments) ? loan.installments : [])
-      .some(inst => installmentPaidAmount(inst) > 0 || normalizeInstallmentStatus(inst?.status) === 'PAID');
-
-    if (hasPaidInstallment) {
-      showToast('Nao e possivel editar contrato com parcelas pagas', 'error');
+    if (hasRecordedFinancialHistory(loan)) {
+      showToast('Nao e possivel editar contrato com pagamentos ou historico financeiro', 'error');
       return;
     }
 
@@ -1054,12 +1065,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           showToast('Contrato nao encontrado para atualizacao', 'error');
           return;
         }
-        const hasFinancialHistory = currentLoan.installments.some((installment) => (
-          installmentPaidAmount(installment) > 0 ||
-          Boolean(installment.paymentBreakdown) ||
-          (Array.isArray(installment.paymentEntries) && installment.paymentEntries.length > 0)
-        ));
-        if (hasFinancialHistory) {
+        if (hasRecordedFinancialHistory(currentLoan)) {
           showToast(
             'Contrato com pagamentos nao pode ter as condicoes financeiras alteradas. Gere o PDF atualizado sem editar o cronograma.',
             'error',
@@ -1067,10 +1073,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           return;
         }
 
-        const updatedPayload: Partial<Loan> = {
-          ...payload,
-          status: normalizeLoanStatus(currentLoan?.status) === 'CANCELLED' ? 'CANCELADO' : 'ATIVO'
-        };
+        const updatedPayload = toEditableLoanTerms(payload);
         await onUpdateLoan(editingLoanId, updatedPayload);
 
         try {
@@ -1135,7 +1138,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
       resetLoanForm();
     } catch (error) {
       if (editingLoanId) {
-        showToast('Erro ao atualizar contrato', 'error');
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        showToast(`Erro ao atualizar contrato${code ? ` (${code})` : ''}`, 'error');
       }
     } finally {
       setCreatingDirect(false);
@@ -1458,11 +1462,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           const isBancarized = loan.formalizationType === 'BANCARIZED' || loan.provider === 'CREDIGRUPO';
           const resolvedLoanStatus = effectiveLoanStatus(loan);
           const paidInstallmentsCount = loanInstallments.filter((inst) => normalizeInstallmentStatus(inst.status) === 'PAID').length;
-          const hasFinancialHistory = loanInstallments.some((installment) => (
-            installmentPaidAmount(installment) > 0 ||
-            Boolean(installment.paymentBreakdown) ||
-            (Array.isArray(installment.paymentEntries) && installment.paymentEntries.length > 0)
-          ));
+          const hasFinancialHistory = hasRecordedFinancialHistory(loan);
           const totalInstallmentsCount = loanInstallmentsCount(loan);
           const totalReceivableAmount = resolveLoanTotalReceivable(loan);
           const totalRemainingLoanAmount = Number(
@@ -2424,6 +2424,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                 <label className="text-[9px] font-black text-zinc-500 uppercase tracking-widest ml-1">Cliente</label>
                 <select
                   required
+                  disabled={Boolean(editingLoanId)}
                   className="w-full bg-[#000000] border border-zinc-800 rounded-2xl p-4 text-white outline-none focus:border-[#BF953F] text-xs appearance-none"
                   value={formData.customerId}
                   onChange={e => {
