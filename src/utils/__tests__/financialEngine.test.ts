@@ -230,3 +230,63 @@ describe('motor financeiro', () => {
     expect(reversed.loan.installments[0].paymentEntries).toHaveLength(3);
   });
 });
+
+describe('historico legado preservado', () => {
+  const old = (overrides: Partial<Installment> = {}): Installment => ({
+    number: 1, amount: 1000, expectedPrincipal: 900, expectedInterest: 100,
+    dueDate: '2026-12-28', status: 'PENDENTE', paidAmount: 400, partialPaid: 400,
+    lastPaymentDate: '2026-12-20T12:00:00Z', lastPaidValue: 400, ...overrides,
+  });
+  const payment = { operationId: 'payment-new', installmentIndex: 0, amount: 100,
+    applyMode: 'INSTALLMENTS' as const, processedAt: '2026-12-21T12:00:00Z' };
+  it('preserva R$400 antigos, recebe somente R$100 e deixa R$500 pendentes', () => {
+    const loan = buildLoan([old()], { amount: 900 });
+    const output = applyLoanPaymentToCurrentLoan(loan, payment, 0);
+    const item = output.loan.installments[0];
+    expect(output.appliedAmount).toBe(100);
+    expect(item.paidAmount).toBe(500);
+    expect(item.paymentEntries?.map(e => e.totalPaid)).toEqual([400, 100]);
+    expect(item.paymentBreakdown).toMatchObject({ principalPaid: 400, interestPaid: 100, totalPaid: 500 });
+    expect(getInstallmentOutstanding(item, new Date(payment.processedAt), 0).base).toBe(500);
+    expect(item.needsFiscalReview).toBe(true);
+    const reversed = reverseLatestInstallmentPayment(output.loan, 0, 'reversal-new', payment.processedAt, 0);
+    expect(reversed.reversedAmount).toBe(100);
+    expect(reversed.loan.installments[0].paidAmount).toBe(400);
+    expect(getInstallmentOutstanding(reversed.loan.installments[0], new Date(payment.processedAt), 0).base).toBe(600);
+    expect(() => reverseLatestInstallmentPayment(reversed.loan, 0, 'reversal-old', payment.processedAt, 0))
+      .toThrow('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+  });
+  it('bloqueia pagamento sem data ou com atraso historico desconhecido', () => {
+    for (const lastPaymentDate of [undefined, '2026-12-29T12:00:00Z']) {
+      const installment = old({ lastPaymentDate });
+      const loan = buildLoan([installment], { amount: 900 });
+      expect(getInstallmentOutstanding(installment, new Date(payment.processedAt), 0).base).toBe(600);
+      expect(() => applyLoanPaymentToCurrentLoan(loan, { ...payment, processedAt: '2026-12-30T12:00:00Z' }, 0))
+        .toThrow('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+      expect(installment.paidAmount).toBe(400);
+    }
+  });
+  it('nao infere comissao historica de colaborador ausente', () => {
+    const loan = buildLoan([old()], { amount: 900, collaboratorId: 'test-c', collaboratorCommissionPercent: 20 });
+    expect(() => applyLoanPaymentToCurrentLoan(loan, payment, 0)).toThrow('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+  });
+  it('nao infere uma data unica para varios pagamentos antigos', () => {
+    const loan = buildLoan([old({ lastPaidValue: 100 })], { amount: 900 });
+    expect(() => applyLoanPaymentToCurrentLoan(loan, payment, 0)).toThrow('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+  });
+  it('nao perde recebimento antigo quando ja existe registro novo incompleto', () => {
+    const installment = old({
+      paidAmount: 500, partialPaid: 500,
+      paymentEntries: [{id:'new-100', recordedAt:payment.processedAt, kind:'PAYMENT', principalPaid:100,
+        interestPaid:0, lateFeePaid:0, serviceFeePaid:0, discountApplied:0, totalPaid:100}],
+    });
+    expect(getInstallmentOutstanding(installment, new Date(payment.processedAt), 0).base).toBe(500);
+    expect(() => applyLoanPaymentToCurrentLoan(buildLoan([installment], {amount:900}), payment, 0))
+      .toThrow('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+  });
+  it('mantem multa posterior baseada no saldo correto', () => {
+    const result = applyLoanPaymentToCurrentLoan(buildLoan([old()], {amount:900}), payment, 0.01);
+    expect(getInstallmentOutstanding(result.loan.installments[0], new Date('2026-12-30T12:00:00'), 0.01))
+      .toEqual({base:500, lateFee:10, total:510});
+  });
+});

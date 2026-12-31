@@ -9,6 +9,9 @@ import {
 import { db } from '../firebase';
 import type { Installment, InstallmentPaymentEntry, Loan } from '../types';
 import { parseLoan } from '../utils/domainParsers';
+import { getInstallmentRecordedBreakdown, roundMoney } from '../utils/financialEngine';
+import { installmentPaidAmount, normalizeInstallmentStatus } from '../utils/loanCompat';
+import { getLocalISODate } from '../utils/dateTime';
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import {
   buildLegacyPriceBreakdown,
@@ -57,8 +60,30 @@ const getLoansWithLinkedReversal = async (): Promise<Set<string>> => {
   );
 };
 
+// Do not offer automatic migration for partial receipts with an incomplete
+// or ambiguous history. Explicitly include mixed legacy/modern records in review.
+const requiresManualHistoryReview = (loan: Loan, installment: Installment): boolean => {
+  if (normalizeInstallmentStatus(installment.status) === 'PAID') return false;
+  const paid = roundMoney(installmentPaidAmount(installment));
+  if (paid <= 0) return false;
+  const recorded = getInstallmentRecordedBreakdown(installment);
+  if (installment.paymentEntries?.length || installment.paymentBreakdown) {
+    return recorded.totalPaid !== paid;
+  }
+  if (loan.collaboratorId) return true;
+  const date = getPaymentDate(installment);
+  return !date || Number.isNaN(new Date(date).getTime()) ||
+    getLocalISODate(new Date(date)) > installment.dueDate ||
+    roundMoney(Number(installment.lastPaidValue || 0)) !== paid ||
+    Number(installment.carriedLateFee || 0) > 0;
+};
+
 const classifyLoanInstallments = (loan: Loan, loansWithReversal: Set<string>): LegacyMigrationPreviewItem[] =>
   (Array.isArray(loan.installments) ? loan.installments : []).map((installment, installmentIndex) => {
+    if (requiresManualHistoryReview(loan, installment)) return {
+      loanId: loan.id, customerName: loan.customerName, installmentIndex, installmentNumber: installment.number,
+      category: 'REVIEW_REQUIRED', reasonCodes: ['incomplete_legacy_payment_history'],
+    };
     const classification = classifyLegacyInstallment(
       loan,
       installment,
@@ -113,6 +138,7 @@ const migrateLoan = async (
   let migrated = 0;
 
   const installments = loan.installments.map((installment, installmentIndex) => {
+    if (requiresManualHistoryReview(loan, installment)) return installment;
     const classification = classifyLegacyInstallment(
       loan,
       installment,

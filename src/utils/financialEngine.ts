@@ -47,11 +47,9 @@ export const getInstallmentBaseRemaining = (installment: Installment | null | un
     breakdown.principalPaid + breakdown.interestPaid + breakdown.discountApplied,
   );
 
-  if (allocatedBase !== 0) return roundMoney(Math.max(amount - allocatedBase, 0));
-
-  const paidOutsideBase = roundMoney(breakdown.lateFeePaid + breakdown.serviceFeePaid);
-  const legacyBasePaid = roundMoney(Math.max(installmentPaidAmount(installment) - paidOutsideBase, 0));
-  return roundMoney(Math.max(amount - legacyBasePaid, 0));
+  // Do not resurrect previously received legacy cash as debt.
+  const unclassifiedPaid = roundMoney(Math.max(installmentPaidAmount(installment) - breakdown.totalPaid, 0));
+  return roundMoney(Math.max(amount - Math.max(allocatedBase, 0) - unclassifiedPaid, 0));
 };
 
 export interface InstallmentOutstanding {
@@ -139,6 +137,59 @@ const ensureLegacyPaymentEntry = (installment: Installment): InstallmentPaymentE
   }];
 };
 
+// Preserve known receipts before adding a new one. Reconstruct only a
+// documented pre-due receipt with known contractual allocation; ambiguous
+// history must be reviewed before any cash movement is written.
+const prepareInstallmentHistory = (loan: Loan, source: Installment, processedAt: string): Installment => {
+  const recorded = getInstallmentRecordedBreakdown(source);
+  const paid = roundMoney(installmentPaidAmount(source));
+  const entries = Array.isArray(source.paymentEntries) ? source.paymentEntries : [];
+  const review = () => { throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO'); };
+  if (roundMoney(recorded.principalPaid + recorded.interestPaid + recorded.lateFeePaid + recorded.serviceFeePaid) !== recorded.totalPaid) review();
+  if (entries.length) {
+    if (paid > recorded.totalPaid || entries.some(e => Number.isNaN(new Date(e.recordedAt).getTime()))) review();
+    if (source.paymentBreakdown && Object.keys(EMPTY_BREAKDOWN).some(k => {
+      const f = k as keyof PaymentBreakdown;
+      return roundMoney(source.paymentBreakdown![f]) !== recorded[f];
+    })) review();
+    return source;
+  }
+  if (paid <= 0 && recorded.totalPaid === 0 && recorded.discountApplied === 0) return source;
+  // A missing legacy commission cannot be inferred from the gross receipt.
+  if (loan.collaboratorId) review();
+  const recordedAt = source.lastPaymentDate || source.paymentDate || source.paidAt;
+  const paymentDay = recordedAt ? new Date(recordedAt) : null;
+  if (!paymentDay || Number.isNaN(paymentDay.getTime()) || paymentDay.getTime() > new Date(processedAt).getTime()) review();
+  let breakdown = source.paymentBreakdown;
+  let inferred = false;
+  if (!breakdown || (recorded.totalPaid === 0 && paid > 0)) {
+    const expected = resolveExpectedComposition(loan, source);
+    const type = getNormalizedInterestType(loan);
+    const amount = roundMoney(installmentAmount(source));
+    if (paid <= 0 || paid > amount || roundMoney(Number(source.lastPaidValue || 0)) !== paid || source.needsFiscalReview || Number(source.carriedLateFee || 0) > 0 ||
+        getLocalISODate(paymentDay!) > source.dueDate ||
+        (type !== 'SIMPLE' && (!Number.isFinite(expected.principal) || !Number.isFinite(expected.interest) ||
+          roundMoney(Number(expected.principal) + Number(expected.interest)) !== amount)) ||
+        (type === 'SIMPLE' && !(Number(loan.amount) > 0 && resolveLoanTotalReceivable(loan) >= Number(loan.amount)))) review();
+    breakdown = buildPaymentBreakdown({
+      loan: { id: loan.id, type, totalAmount: Number(loan.amount), totalReceivable: resolveLoanTotalReceivable(loan) },
+      installment: { id: source.id, amount, expectedPrincipal: expected.principal, expectedInterest: expected.interest },
+      paidAmount: paid,
+    });
+    inferred = true;
+  } else if (paid > recorded.totalPaid) review();
+  const entry: InstallmentPaymentEntry = {
+    ...breakdown!,
+    id: 'legacy-recovered-' + (source.id || source.number),
+    installmentNumber: source.number, recordedAt: recordedAt!, kind: 'PAYMENT',
+  };
+  return {
+    ...source, paidAmount: Math.max(paid, breakdown!.totalPaid), paymentEntries: [entry], paymentBreakdown: breakdown,
+    breakdownSource: inferred ? 'legacy_reconstructed_before_due' : source.breakdownSource,
+    needsFiscalReview: inferred || source.needsFiscalReview || undefined,
+  };
+};
+
 interface AppliedInstallment {
   installment: Installment;
   appliedAmount: number;
@@ -155,7 +206,8 @@ const applyAmountToInstallment = (
   dailyLateFeeRate: number | undefined,
   discountApplied = 0,
 ): AppliedInstallment => {
-  const installment = { ...source };
+  if (normalizeInstallmentStatus(source.status) === 'PAID') return { installment: source, appliedAmount: 0, breakdown: null };
+  const installment = { ...prepareInstallmentHistory(loan, source, processedAt) };
   const outstanding = getInstallmentOutstanding(installment, new Date(processedAt), dailyLateFeeRate);
   const safeDiscount = roundMoney(Math.min(Math.max(discountApplied, 0), outstanding.base));
   const maximumPayment = roundMoney(Math.max(outstanding.total - safeDiscount, 0));
@@ -363,7 +415,9 @@ export const applyLoanPaymentToCurrentLoan = (
 
   if (request.applyMode === 'EARLY_SETTLEMENT') {
     if (requestedDiscount > 0) throw new Error('DESCONTO_MANUAL_NAO_PERMITIDO_NESTE_MODO');
-    const quote = buildEarlySettlementQuote(currentLoan, processedAtDate, dailyLateFeeRate);
+    installments = installments.map(item => normalizeInstallmentStatus(item.status) !== 'PAID'
+      ? prepareInstallmentHistory(currentLoan, item, request.processedAt) : item);
+    const quote = buildEarlySettlementQuote({ ...currentLoan, installments }, processedAtDate, dailyLateFeeRate);
     if (!quote) throw new Error('QUITACAO_INDISPONIVEL');
     requestedAmount = quote.payoffAmount;
     quote.entries.forEach((quoteEntry, index) => {
@@ -431,6 +485,11 @@ export const applyLoanPaymentToCurrentLoan = (
       if (startDate < getLocalISODate(processedAtDate)) throw new Error('DATA_REDISTRIBUICAO_RETROATIVA');
 
       const selected = installments.slice(request.installmentIndex);
+      if (currentLoan.installments.slice(request.installmentIndex).some(item =>
+        installmentPaidAmount(item) > 0 && (
+          getInstallmentRecordedBreakdown(item).totalPaid < installmentPaidAmount(item) ||
+          item.needsFiscalReview || item.paymentEntries?.some(entry => entry.id.startsWith('legacy-recovered-'))
+        ))) throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO');
       const remainingBreakdown = selected.reduce(
         (totals, installment) => {
           const outstanding = getInstallmentOutstanding(installment, processedAtDate, dailyLateFeeRate);
@@ -535,12 +594,36 @@ const clampBreakdown = (breakdown: PaymentBreakdown): PaymentBreakdown => ({
   totalPaid: roundMoney(Math.max(breakdown.totalPaid, 0)),
 });
 
+const activeReversalPayments = (entries: InstallmentPaymentEntry[]): InstallmentPaymentEntry[] => {
+  const active: InstallmentPaymentEntry[] = [];
+  const seen = new Set<string>();
+  const fields = ['principalPaid', 'interestPaid', 'lateFeePaid', 'serviceFeePaid', 'discountApplied', 'totalPaid', 'collaboratorCommissionPaid'] as const;
+  for (const entry of entries) {
+    if (!entry.id || seen.has(entry.id)) throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+    seen.add(entry.id);
+    if (entry.kind === 'REVERSAL' || Number(entry.totalPaid || 0) < 0) {
+      const previous = active.pop();
+      if (!previous || fields.some(field => roundMoney(Number(entry[field] || 0) + Number(previous[field] || 0)) !== 0)) {
+        throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+      }
+    } else if (Number(entry.totalPaid || 0) > 0) active.push(entry);
+  }
+  return active;
+};
+export const getLatestReversiblePayment = (installment: Installment): InstallmentPaymentEntry => {
+  const active = activeReversalPayments(installment.paymentEntries || []);
+  const target = active[active.length - 1];
+  if (!target || target.id.startsWith('legacy-')) throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO');
+  return target;
+};
+
 export const reverseLatestInstallmentPayment = (
   currentLoan: Loan,
   installmentIndex: number,
   operationId: string,
   processedAt: string,
   dailyLateFeeRate?: number,
+  expectedPaymentId?: string,
 ): ReverseLoanPaymentOutput => {
   if (normalizeLoanStatus(currentLoan.status) === 'CANCELLED') throw new Error('CONTRATO_CANCELADO');
   if (!operationId.trim()) throw new Error('OPERACAO_INVALIDA');
@@ -549,20 +632,15 @@ export const reverseLatestInstallmentPayment = (
 
   const installments = (Array.isArray(currentLoan.installments) ? currentLoan.installments : [])
     .map((installment) => ({ ...installment }));
-  const installment = installments[installmentIndex];
-  if (!installment) throw new Error('PARCELA_INVALIDA');
-
+  const source = installments[installmentIndex];
+  if (!source) throw new Error('PARCELA_INVALIDA');
+  const installment = prepareInstallmentHistory(currentLoan, source, processedAt);
   const entries = ensureLegacyPaymentEntry(installment);
-  const activePayments: InstallmentPaymentEntry[] = [];
-  entries.forEach((entry) => {
-    if (entry.kind === 'REVERSAL' || Number(entry.totalPaid || 0) < 0) {
-      activePayments.pop();
-      return;
-    }
-    if (Number(entry.totalPaid || 0) > 0) activePayments.push(entry);
-  });
+  const activePayments = activeReversalPayments(entries);
   const target = activePayments.pop();
+  if (expectedPaymentId !== undefined && target?.id !== expectedPaymentId) throw new Error('ESTORNO_ALVO_DESATUALIZADO');
   if (!target) throw new Error('PAGAMENTO_NAO_ENCONTRADO');
+  if (target.id.startsWith('legacy-')) throw new Error('HISTORICO_PAGAMENTO_REQUER_REVISAO');
 
   const targetBreakdown = entryBreakdown(target);
   const reversedAmount = roundMoney(targetBreakdown.totalPaid);
@@ -594,7 +672,7 @@ export const reverseLatestInstallmentPayment = (
     lastPaidValue: lastActivePayment ? roundMoney(Number(lastActivePayment.totalPaid || 0)) : undefined,
     paymentDate: undefined,
     paidAt: undefined,
-    needsFiscalReview: undefined,
+    needsFiscalReview: installment.needsFiscalReview,
   };
   const outstanding = getInstallmentOutstanding(pendingInstallment, processedAtDate, dailyLateFeeRate);
   if (outstanding.total <= 0.01) {

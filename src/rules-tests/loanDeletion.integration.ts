@@ -1,3 +1,4 @@
+import { reversalOperationId } from '../utils/reversalIdentity';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, deleteDoc, type Firestore } from 'firebase/firestore';
@@ -87,7 +88,9 @@ describe('desconto manual com as regras atuais', () => {
     expect((await getDoc(doc(state.db, 'cashMovement', request.operationId))).data()).toMatchObject({ amount: 1200, discountApplied: 100 });
     expect((await service.applyLoanPayment(loanId, request, { uid: 'admin' })).duplicate).toBe(true);
     expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(1700);
-    await service.reverseLoanPayment(loanId, { operationId: 'undo-manual-discount', installmentIndex: 0 }, { uid: 'admin' });
+    const expectedPaymentId = request.operationId + '-installment-0';
+    await service.reverseLoanPayment(loanId, { operationId: await reversalOperationId(loanId, 0, expectedPaymentId),
+      installmentIndex: 0, expectedPaymentId }, { uid: 'admin' });
     expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(500);
     expect((await getDoc(doc(state.db, 'loans', loanId))).data()?.status).toBe('ATIVO');
   });

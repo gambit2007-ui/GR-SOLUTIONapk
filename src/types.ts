@@ -385,6 +385,7 @@ export interface LoanPaymentResult {
 export interface LoanPaymentReversalRequest {
   operationId: string;
   installmentIndex: number;
+  expectedPaymentId: string;
 }
 
 export interface LoanPaymentReversalResult {

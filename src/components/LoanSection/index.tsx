@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 import {
   CreatedLoanResult,
   Customer,
@@ -23,6 +23,7 @@ import {
 } from '../../utils/loanCompat';
 import { buildInstallmentDueDate, getLocalISODate } from '../../utils/dateTime';
 import { calculateInstallmentLateFee } from '../../utils/lateFee';
+import { reversalOperationId } from '../../utils/reversalIdentity';
 import { normalizeSearchText } from '../../utils/search';
 import { toEditableLoanTerms } from '../../utils/loanEditPayload';
 import { buildOverdueCustomerCards } from '../../utils/overdueCustomers';
@@ -31,6 +32,7 @@ import {
   EarlySettlementQuote,
   getInstallmentBaseRemaining as calculateInstallmentBaseRemaining,
   getInstallmentOutstanding,
+  getLatestReversiblePayment,
 } from '../../utils/financialEngine';
 import {
   calculateInterestOnlyRenewalAmount,
@@ -188,6 +190,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
   const [processingPayment, setProcessingPayment] = useState<string | null>(null);
   const processingPaymentGuardRef = React.useRef<string | null>(null);
   const pendingPaymentOperationIdsRef = React.useRef<Record<string, string>>({});
+  const pendingReversalRef = React.useRef<Record<string, { expectedPaymentId: string; amount: number }>>({});
   const [paymentModal, setPaymentModal] = useState<PaymentModalState | null>(null);
   const [settlementModal, setSettlementModal] = useState<EarlySettlementQuote | null>(null);
   const [renewalModal, setRenewalModal] = useState<InterestOnlyRenewalModalState | null>(null);
@@ -1139,7 +1142,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     } catch (error) {
       if (editingLoanId) {
         const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-        showToast(`Erro ao atualizar contrato${code ? ` (${code})` : ''}`, 'error');
+        showToast(error instanceof Error && error.message === 'VALOR_PRINCIPAL_IMUTAVEL'
+          ? 'O principal do contrato existente nao pode ser alterado.' : `Erro ao atualizar contrato${code ? ` (${code})` : ''}`, 'error');
       }
     } finally {
       setCreatingDirect(false);
@@ -1247,7 +1251,9 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : '';
       const safeDetail = message && message !== 'Error' ? ` (${message})` : '';
-      showToast(`Erro ao processar pagamento${safeDetail}`, 'error');
+      showToast(message === 'HISTORICO_PAGAMENTO_REQUER_REVISAO'
+        ? 'Pagamento anterior sem historico completo. Confira na Auditoria antes de registrar novo pagamento.'
+        : `Erro ao processar pagamento${safeDetail}`, 'error');
       console.error('Falha ao processar pagamento:', error);
     } finally {
       if (processingPaymentGuardRef.current === processingKey) {
@@ -1258,28 +1264,57 @@ const LoanSection: React.FC<LoanSectionProps> = ({
   };
 
   const handleReverseInstallment = async (loan: Loan, index: number) => {
-    const installment = loan.installments[index];
-    const amountToReverse = Number(installment?.lastPaidValue ?? installmentPaidAmount(installment));
-    if (amountToReverse <= 0) return;
-    if (!window.confirm(
-      `Estornar somente o ultimo pagamento de R$ ${amountToReverse.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} desta parcela?`,
-    )) return;
-
-    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? `reversal-${crypto.randomUUID()}`
-      : `reversal-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    const processingKey = `${loan.id}-${index}`;
+    if (processingPaymentGuardRef.current) return;
+    const processingKey = `reversal-${loan.id}-${index}`;
+    const storageKey = 'gr-pending-' + processingKey;
+    let intent = pendingReversalRef.current[processingKey];
+    if (!intent) {
+      try {
+        const stored = sessionStorage.getItem(storageKey);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (typeof parsed.expectedPaymentId === 'string' && Number.isFinite(parsed.amount) && parsed.amount > 0) intent = parsed;
+        }
+      } catch { /* deterministic key also protects retries of the same payment */ }
+    }
+    const retry = Boolean(intent);
+    if (!intent) {
+      try {
+        const target = getLatestReversiblePayment(loan.installments[index]);
+        intent = { expectedPaymentId: target.id, amount: target.totalPaid };
+      } catch {
+        showToast('Estorno bloqueado: confira o historico antigo na Auditoria.', 'error');
+        return;
+      }
+    }
+    if (!window.confirm(retry
+      ? `Conferir a tentativa anterior de estorno de R$ ${intent.amount.toFixed(2)}? Nenhum outro pagamento sera estornado.`
+      : `Estornar somente o pagamento de R$ ${intent.amount.toFixed(2)} desta parcela?`)) return;
+    const clearIntent = () => {
+      delete pendingReversalRef.current[processingKey];
+      try { sessionStorage.removeItem(storageKey); } catch { /* no storage */ }
+    };
+    processingPaymentGuardRef.current = processingKey;
+    pendingReversalRef.current[processingKey] = intent;
+    try { sessionStorage.setItem(storageKey, JSON.stringify(intent)); } catch { /* in-memory fallback */ }
     setProcessingPayment(processingKey);
-
     try {
-      const result = await onReverseLoanPayment(loan.id, { operationId, installmentIndex: index });
-      showToast(
-        result.duplicate ? 'Estorno ja estava processado.' : 'Ultimo pagamento estornado!',
-        'success',
-      );
+      const operationId = await reversalOperationId(loan.id, index, intent.expectedPaymentId);
+      const result = await onReverseLoanPayment(loan.id, { operationId, installmentIndex: index, expectedPaymentId: intent.expectedPaymentId });
+      clearIntent();
+      showToast(result.duplicate ? 'Estorno anterior confirmado. Nenhum outro pagamento foi alterado.' : 'Pagamento estornado!', 'success');
     } catch (error) {
-      showToast('Erro ao estornar pagamento', 'error');
+      const detail = error instanceof Error ? error.message : '';
+      if (detail === 'ESTORNO_ALVO_DESATUALIZADO' || detail === 'HISTORICO_PAGAMENTO_REQUER_REVISAO' || detail === 'ESTORNO_ALVO_INVALIDO') {
+        clearIntent();
+        showToast(detail === 'ESTORNO_ALVO_DESATUALIZADO'
+          ? 'O historico mudou. Confira a parcela antes de confirmar novo estorno.'
+          : 'Estorno bloqueado: confira o historico na Auditoria.', 'error');
+      } else {
+        showToast('Nao foi possivel confirmar o estorno. Tente novamente para conferir a mesma operacao.', 'error');
+      }
     } finally {
+      if (processingPaymentGuardRef.current === processingKey) processingPaymentGuardRef.current = null;
       setProcessingPayment(null);
     }
   };

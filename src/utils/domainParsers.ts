@@ -264,7 +264,7 @@ const parseLoanStatus = (value: unknown): LoanStatus => {
 export const normalizeInstallment = (raw: unknown, fallbackNumber = 1): Installment => {
   const payload = isRecord(raw) ? raw : {};
   const amount = toNumber(payload.amount ?? payload.value, 0);
-  const paidAmount = toNumber(payload.paidAmount ?? payload.partialPaid, 0);
+  const paidAmount = toNumber(payload.paidAmount, 0) || toNumber(payload.partialPaid, 0);
   const paymentBreakdown = parsePaymentBreakdown(payload.paymentBreakdown);
   const paymentEntries = Array.isArray(payload.paymentEntries)
     ? payload.paymentEntries

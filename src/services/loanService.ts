@@ -3,6 +3,7 @@ import {
   doc,
   getDocs,
   getDocsFromServer,
+  getDocFromServer,
   query,
   runTransaction,
   serverTimestamp,
@@ -21,6 +22,7 @@ import { appendCashMovementInTransaction, MovementActor, readCashBalanceInTransa
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import { parseLoan, parseMovementType } from '../utils/domainParsers';
 import { applyLoanPaymentToCurrentLoan, reverseLatestInstallmentPayment } from '../utils/financialEngine';
+import { reversalOperationId } from '../utils/reversalIdentity';
 import { addCollaboratorCommissionToPayment } from '../utils/collaboratorAccounting';
 import { parseFeeSettings } from './settingsService';
 import { normalizeLoanStatus } from '../utils/loanCompat';
@@ -556,15 +558,19 @@ export const reverseLoanPayment = async (
   actor?: MovementActor,
 ): Promise<LoanPaymentReversalResult> => {
   const operationId = normalizeOperationId(request.operationId);
+  if (operationId !== await reversalOperationId(loanId, request.installmentIndex, request.expectedPaymentId)) {
+    throw new Error('ESTORNO_ALVO_INVALIDO');
+  }
 
-  return runTransaction(db, async (tx) => {
+  const movementRef = doc(db, 'cashMovement', operationId);
+  try {
+    return await runTransaction(db, async (tx) => {
     const loanRef = doc(db, 'loans', loanId);
-    const movementRef = doc(db, 'cashMovement', operationId);
     const feeSettingsRef = doc(db, 'settings', 'fees');
     const existingMovement = await tx.get(movementRef);
     if (existingMovement.exists()) {
       const existing = existingMovement.data();
-      if (String(existing.loanId || '') !== loanId || String(existing.operationId || '') !== operationId) {
+      if (String(existing.loanId || '') !== loanId || String(existing.operationId || '') !== operationId || parseMovementType(existing.type) !== 'ESTORNO') {
         throw new Error('OPERACAO_ID_CONFLITANTE');
       }
       return {
@@ -589,6 +595,7 @@ export const reverseLoanPayment = async (
       operationId,
       processedAt,
       feeSettings.dailyLateFeeRate,
+      request.expectedPaymentId,
     );
     const cashReversal = round2(output.reversedAmount - output.reversedCommission);
     if (cashReversal <= 0) throw new Error('ESTORNO_SEM_REPASSE_GR');
@@ -619,5 +626,17 @@ export const reverseLoanPayment = async (
       reversedAmount: output.reversedAmount,
       duplicate: false,
     };
-  });
+    });
+  } catch (error) {
+    // A simultaneous or timed-out transaction can already have committed.
+    // Only a server read of the same immutable movement can confirm this.
+    try {
+      const committed = await getDocFromServer(movementRef);
+      const existing = committed.exists() ? committed.data() : undefined;
+      if (existing && existing.loanId === loanId && existing.operationId === operationId && parseMovementType(existing.type) === 'ESTORNO') {
+        return { operationId, reversedAmount: round2(Number(existing.grossAmount || existing.amount || existing.value || 0)), duplicate: true };
+      }
+    } catch { /* preserve original failure if verification is unavailable */ }
+    throw error;
+  }
 };

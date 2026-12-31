@@ -1,3 +1,4 @@
+import { reversalOperationId } from '../utils/reversalIdentity';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, type Firestore } from 'firebase/firestore';
@@ -117,14 +118,24 @@ describe('pagamento da carteira de colaborador', () => {
     expect(paidLoan?.status).toBe('QUITADO');
     expect(paidLoan?.installments[0].paymentEntries).toHaveLength(2);
 
-    await service.reverseLoanPayment('loan-collab', {
-      operationId: 'collab-reversal-1', installmentIndex: 0,
-    }, actor);
+    const expectedPaymentId = 'collab-final-1-installment-0';
+    const reversalId = await reversalOperationId('loan-collab', 0, expectedPaymentId);
+    const request = { operationId: reversalId, installmentIndex: 0, expectedPaymentId };
+    const results = await Promise.all([service.reverseLoanPayment('loan-collab', request, actor),
+      service.reverseLoanPayment('loan-collab', request, actor)]);
+    expect(results.filter(item => item.duplicate)).toHaveLength(1);
+    expect((await service.reverseLoanPayment('loan-collab', request, actor)).duplicate).toBe(true);
     expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(500 + partialCash);
-    expect((await getDoc(doc(state.db, 'cashMovement', 'collab-reversal-1'))).data()).toMatchObject({
+    expect((await getDoc(doc(state.db, 'cashMovement', reversalId))).data()).toMatchObject({
       type: 'ESTORNO', amount: final.cashReceived, grossAmount: 1150,
       collaboratorCommissionPaid: final.collaboratorCommissionPaid,
     });
     expect((await getDoc(doc(state.db, 'loans', 'loan-collab'))).data()?.installments[0].paymentEntries).toHaveLength(3);
+    const previousId = paidLoan?.installments[0].paymentEntries[0].id;
+    await service.reverseLoanPayment('loan-collab', {
+      installmentIndex: 0, expectedPaymentId: previousId,
+      operationId: await reversalOperationId('loan-collab', 0, previousId),
+    }, actor);
+    expect((await getDoc(doc(state.db, 'settings', 'caixa'))).data()?.value).toBe(500);
   });
 });
