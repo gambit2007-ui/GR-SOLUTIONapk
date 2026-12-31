@@ -62,6 +62,7 @@ service cloud.firestore {
           'CONTRACT_EDIT',
           'PAYMENT',
           'PAYMENT_REVERSAL',
+          'LATE_FEE_REDISTRIBUTION',
           'INTEREST_RENEWAL',
           'CANCELLATION'
         ] &&
@@ -103,6 +104,70 @@ service cloud.firestore {
         nextData.cancellationReason is string && nextData.cancellationReason.size() > 0;
     }
 
+    function validLateFeeRedistribution(previousData, nextData, loanId) {
+      let auditPath = /databases/$(database)/documents/financialAuditEvents/$(nextData.lastOperationId);
+      return isAdmin() &&
+        previousData.get('lastOperationType', '') == 'PAYMENT' &&
+        previousData.get('hasFinancialHistory', false) == true &&
+        previousData.status in ['ATIVO', 'ACTIVE'] &&
+        nextData.lastOperationType == 'LATE_FEE_REDISTRIBUTION' &&
+        nextData.lastOperationId.matches('late-fee-redistribution-[A-Za-z0-9_-]+') &&
+        nextData.status == previousData.status &&
+        nextData.get('totalToReturn', null) == previousData.get('totalToReturn', null) &&
+        previousData.installments.size() == 10 &&
+        nextData.installments.size() == 10 &&
+        sameInstallmentExceptLateFee(previousData.installments[0], nextData.installments[0]) &&
+        sameInstallmentExceptLateFee(previousData.installments[1], nextData.installments[1]) &&
+        sameInstallmentExceptLateFee(previousData.installments[2], nextData.installments[2]) &&
+        sameInstallmentExceptLateFee(previousData.installments[3], nextData.installments[3]) &&
+        sameInstallmentExceptLateFee(previousData.installments[4], nextData.installments[4]) &&
+        sameInstallmentExceptLateFee(previousData.installments[5], nextData.installments[5]) &&
+        sameInstallmentExceptLateFee(previousData.installments[6], nextData.installments[6]) &&
+        sameInstallmentExceptLateFee(previousData.installments[7], nextData.installments[7]) &&
+        sameInstallmentExceptLateFee(previousData.installments[8], nextData.installments[8]) &&
+        sameInstallmentExceptLateFee(previousData.installments[9], nextData.installments[9]) &&
+        nextData.diff(previousData).affectedKeys().hasOnly([
+          'installments', 'version', 'updatedAt', 'lastOperationId', 'lastOperationType',
+          'lastOperationAt', 'lastOperationByUid', 'lastOperationByEmail', 'lastOperationByName'
+        ]) &&
+        existsAfter(auditPath) &&
+        getAfter(auditPath).data.type == 'LATE_FEE_REDISTRIBUTION' &&
+        getAfter(auditPath).data.loanId == loanId &&
+        getAfter(auditPath).data.originalPaymentOperationId == previousData.lastOperationId &&
+        getAfter(auditPath).data.previousVersion == previousData.version &&
+        getAfter(auditPath).data.actorUid == request.auth.uid &&
+        getAfter(auditPath).data.recordedAt == request.time;
+    }
+
+    function sameInstallmentExceptLateFee(before, after) {
+      return before.diff(after).affectedKeys().hasOnly(['carriedLateFee']);
+    }
+
+    function validLateFeeRedistributionAudit(data, eventId) {
+      let loanPath = /databases/$(database)/documents/loans/$(data.loanId);
+      return data.id == eventId &&
+        data.type == 'LATE_FEE_REDISTRIBUTION' &&
+        data.loanId is string && data.loanId.size() > 0 &&
+        eventId.matches('late-fee-redistribution-[A-Za-z0-9_-]+') &&
+        data.originalPaymentOperationId is string &&
+        data.previousVersion is int &&
+        data.beforeCarriedLateFees is list &&
+        data.afterCarriedLateFees is list &&
+        data.beforeInstallments is list && data.beforeInstallments.size() == 10 &&
+        data.afterInstallments is list && data.afterInstallments.size() == 10 &&
+        data.installmentTotals is list &&
+        data.beforeCarriedLateFees.size() == data.afterCarriedLateFees.size() &&
+        data.afterCarriedLateFees.size() == data.installmentTotals.size() &&
+        data.totalLateFee is number && data.totalLateFee > 0 &&
+        data.totalWithCarriedLateFee is number && data.totalWithCarriedLateFee > 0 &&
+        data.actorUid == request.auth.uid &&
+        data.recordedAt == request.time &&
+        exists(loanPath) &&
+        get(loanPath).data.lastOperationId == data.originalPaymentOperationId &&
+        getAfter(loanPath).data.lastOperationId == eventId &&
+        getAfter(loanPath).data.lastOperationType == 'LATE_FEE_REDISTRIBUTION';
+    }
+
     function validLoanUpdate(previousData, nextData, loanId) {
       return validLoan(nextData) &&
         previousData.get('formalizationType', 'DIRECT') != 'BANCARIZED' &&
@@ -123,6 +188,7 @@ service cloud.firestore {
         (
           validContractEdit(previousData, nextData) ||
           validCancellation(previousData, nextData) ||
+          validLateFeeRedistribution(previousData, nextData, loanId) ||
           hasLinkedCashMovement(nextData, loanId)
         );
     }
@@ -350,7 +416,7 @@ service cloud.firestore {
 
     match /financialAuditEvents/{eventId} {
       allow read: if isAdmin();
-      allow create: if isAdmin() &&
+      allow create: if isAdmin() && ((
         request.resource.data.id == eventId &&
         request.resource.data.loanId is string &&
         eventId == 'loan-deleted-' + request.resource.data.loanId &&
@@ -373,7 +439,8 @@ service cloud.firestore {
         request.resource.data.removedMovementIds == [request.resource.data.originalMovementId] &&
         request.resource.data.amount == get(/databases/$(database)/documents/loans/$(request.resource.data.loanId)).data.amount &&
         request.resource.data.actorUid == request.auth.uid &&
-        request.resource.data.recordedAt == request.time;
+        request.resource.data.recordedAt == request.time
+      ) || validLateFeeRedistributionAudit(request.resource.data, eventId));
       allow update, delete: if false;
     }
 

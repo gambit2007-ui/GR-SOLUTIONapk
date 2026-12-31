@@ -17,11 +17,13 @@ import type {
   LoanPaymentResult,
   LoanPaymentReversalRequest,
   LoanPaymentReversalResult,
+  LateFeeRedistributionRequest,
+  LateFeeRedistributionResult,
 } from '../types';
 import { appendCashMovementInTransaction, MovementActor, readCashBalanceInTransaction } from './cashService';
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import { parseLoan, parseMovementType } from '../utils/domainParsers';
-import { applyLoanPaymentToCurrentLoan, reverseLatestInstallmentPayment } from '../utils/financialEngine';
+import { applyLoanPaymentToCurrentLoan, buildLegacyLateFeeRedistributionQuote, reverseLatestInstallmentPayment } from '../utils/financialEngine';
 import { reversalOperationId } from '../utils/reversalIdentity';
 import { addCollaboratorCommissionToPayment } from '../utils/collaboratorAccounting';
 import { parseFeeSettings } from './settingsService';
@@ -639,4 +641,81 @@ export const reverseLoanPayment = async (
     } catch { /* preserve original failure if verification is unavailable */ }
     throw error;
   }
+};
+
+export const redistributeLegacyLateFee = async (
+  loanId: string,
+  request: LateFeeRedistributionRequest,
+  actor?: MovementActor,
+): Promise<LateFeeRedistributionResult> => {
+  if (!actor?.uid) throw new Error('AUTOR_NAO_IDENTIFICADO');
+  const operationId = normalizeOperationId(request.operationId);
+  if (!operationId.startsWith('late-fee-redistribution-')) throw new Error('OPERACAO_INVALIDA');
+
+  return runTransaction(db, async (tx) => {
+    const loanRef = doc(db, 'loans', loanId);
+    const auditRef = doc(db, 'financialAuditEvents', operationId);
+    const [loanSnapshot, auditSnapshot] = await Promise.all([tx.get(loanRef), tx.get(auditRef)]);
+    if (auditSnapshot.exists()) {
+      const audit = auditSnapshot.data();
+      if (audit.loanId !== loanId || audit.type !== 'LATE_FEE_REDISTRIBUTION') {
+        throw new Error('OPERACAO_ID_CONFLITANTE');
+      }
+      return {
+        operationId,
+        totalLateFee: Number(audit.totalLateFee),
+        totalWithCarriedLateFee: Number(audit.totalWithCarriedLateFee),
+        installmentTotals: audit.installmentTotals as number[],
+        duplicate: true,
+      };
+    }
+    if (!loanSnapshot.exists()) throw new Error('CONTRATO_NAO_ENCONTRADO');
+
+    const rawLoan = loanSnapshot.data();
+    const loan = parseLoan(loanSnapshot.id, rawLoan);
+    if (Number(loan.version || 0) !== request.expectedVersion) throw new Error('CONTRATO_ATUALIZADO');
+    const quote = buildLegacyLateFeeRedistributionQuote(loan);
+    const rawInstallments = rawLoan.installments;
+    if (!quote || !Array.isArray(rawInstallments) || rawInstallments.length !== quote.after.length ||
+      !rawInstallments.every((installment: unknown) => (
+        installment !== null && typeof installment === 'object' && !Array.isArray(installment)
+      ))) {
+      throw new Error('MULTA_NAO_ELEGIVEL_PARA_REDISTRIBUICAO');
+    }
+
+    const installments = rawInstallments.map((installment: Record<string, unknown>, index: number) => ({
+      ...installment,
+      carriedLateFee: quote.after[index],
+    }));
+    tx.set(auditRef, sanitizeFirestorePayload({
+      id: operationId,
+      type: 'LATE_FEE_REDISTRIBUTION',
+      loanId,
+      originalPaymentOperationId: quote.originalPaymentOperationId,
+      previousVersion: loan.version,
+      beforeCarriedLateFees: quote.before,
+      afterCarriedLateFees: quote.after,
+      beforeInstallments: rawInstallments,
+      afterInstallments: installments,
+      installmentTotals: quote.installmentTotals,
+      totalLateFee: quote.totalLateFee,
+      totalWithCarriedLateFee: quote.totalWithCarriedLateFee,
+      actorUid: actor.uid,
+      recordedAt: serverTimestamp(),
+    }));
+    tx.update(loanRef, sanitizeFirestorePayload({
+      installments,
+      version: Number(loan.version || 0) + 1,
+      updatedAt: serverTimestamp(),
+      ...buildLoanOperationAudit(operationId, 'LATE_FEE_REDISTRIBUTION', actor),
+    }));
+
+    return {
+      operationId,
+      totalLateFee: quote.totalLateFee,
+      totalWithCarriedLateFee: quote.totalWithCarriedLateFee,
+      installmentTotals: quote.installmentTotals,
+      duplicate: false,
+    };
+  });
 };

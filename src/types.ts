@@ -309,6 +309,7 @@ export interface Loan {
     | 'CONTRACT_EDIT'
     | 'PAYMENT'
     | 'PAYMENT_REVERSAL'
+    | 'LATE_FEE_REDISTRIBUTION'
     | 'INTEREST_RENEWAL'
     | 'CANCELLATION'
     | 'BANCARIZATION_FUNDED'
@@ -391,6 +392,19 @@ export interface LoanPaymentReversalRequest {
 export interface LoanPaymentReversalResult {
   operationId: string;
   reversedAmount: number;
+  duplicate: boolean;
+}
+
+export interface LateFeeRedistributionRequest {
+  operationId: string;
+  expectedVersion: number;
+}
+
+export interface LateFeeRedistributionResult {
+  operationId: string;
+  totalLateFee: number;
+  totalWithCarriedLateFee: number;
+  installmentTotals: number[];
   duplicate: boolean;
 }
 

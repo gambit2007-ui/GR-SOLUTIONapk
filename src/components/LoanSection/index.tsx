@@ -9,6 +9,8 @@ import {
   LoanPaymentResult,
   LoanPaymentReversalRequest,
   LoanPaymentReversalResult,
+  LateFeeRedistributionRequest,
+  LateFeeRedistributionResult,
   PaymentApplyMode,
   DataLoadStatus,
 } from '../../types';
@@ -29,7 +31,9 @@ import { toEditableLoanTerms } from '../../utils/loanEditPayload';
 import { buildOverdueCustomerCards } from '../../utils/overdueCustomers';
 import {
   buildEarlySettlementQuote,
+  buildLegacyLateFeeRedistributionQuote,
   EarlySettlementQuote,
+  LegacyLateFeeRedistributionQuote,
   getInstallmentBaseRemaining as calculateInstallmentBaseRemaining,
   getInstallmentOutstanding,
   getLatestReversiblePayment,
@@ -86,6 +90,10 @@ interface LoanSectionProps {
     loanId: string,
     request: LoanPaymentReversalRequest,
   ) => Promise<LoanPaymentReversalResult>;
+  onRedistributeLegacyLateFee: (
+    loanId: string,
+    request: LateFeeRedistributionRequest,
+  ) => Promise<LateFeeRedistributionResult>;
 }
 
 interface PaymentModalState {
@@ -167,6 +175,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
   onUpdateLoanAndAddTransaction,
   onApplyLoanPayment,
   onReverseLoanPayment,
+  onRedistributeLegacyLateFee,
 }) => {
   const buildDefaultFormData = () => ({
     customerId: '',
@@ -188,6 +197,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
   const [editingLoanId, setEditingLoanId] = useState<string | null>(null);
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(initialExpandedLoanId || null);
   const [processingPayment, setProcessingPayment] = useState<string | null>(null);
+  const [redistributingLateFeeId, setRedistributingLateFeeId] = useState<string | null>(null);
+  const redistributingLateFeeGuardRef = React.useRef<string | null>(null);
   const processingPaymentGuardRef = React.useRef<string | null>(null);
   const pendingPaymentOperationIdsRef = React.useRef<Record<string, string>>({});
   const pendingReversalRef = React.useRef<Record<string, { expectedPaymentId: string; amount: number }>>({});
@@ -1319,6 +1330,37 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     }
   };
 
+  const handleRedistributeLegacyLateFee = async (
+    loan: Loan,
+    quote: LegacyLateFeeRedistributionQuote,
+  ) => {
+    if (redistributingLateFeeGuardRef.current) return;
+    const amount = quote.totalWithCarriedLateFee.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+    if (!window.confirm(
+      `Distribuir R$ ${quote.totalLateFee.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} de multa ` +
+      `nas ${quote.after.length} parcelas do contrato ${loan.id}?\n\n` +
+      `Saldo total: R$ ${amount}. Pagamentos anteriores, vencimentos e caixa nao serao alterados.`,
+    )) return;
+
+    const operationId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `late-fee-redistribution-${crypto.randomUUID()}`
+      : `late-fee-redistribution-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    redistributingLateFeeGuardRef.current = loan.id;
+    setRedistributingLateFeeId(loan.id);
+    try {
+      await onRedistributeLegacyLateFee(loan.id, {
+        operationId,
+        expectedVersion: Number(loan.version || 0),
+      });
+      showToast('Multa distribuida nas parcelas. Pagamento e caixa preservados.', 'success');
+    } catch (error) {
+      console.error('Falha ao distribuir multa do contrato:', error);
+    } finally {
+      redistributingLateFeeGuardRef.current = null;
+      setRedistributingLateFeeId(null);
+    }
+  };
+
   const handleWhatsApp = async (loan: Loan) => {
     if (effectiveLoanStatus(loan) !== 'ACTIVE') {
       showToast('Contrato concluido/cancelado. Cobranca indisponivel.', 'error');
@@ -1500,6 +1542,16 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           const hasFinancialHistory = hasRecordedFinancialHistory(loan);
           const totalInstallmentsCount = loanInstallmentsCount(loan);
           const totalReceivableAmount = resolveLoanTotalReceivable(loan);
+          const hasRedistributedLateFee = loanInstallments.some((inst) => Number(inst.carriedLateFee || 0) > 0);
+          const legacyLateFeeQuote = isAdmin ? buildLegacyLateFeeRedistributionQuote(loan) : null;
+          const remainingBaseAmount = hasRedistributedLateFee
+            ? Number(loanInstallments.reduce((sum, inst) => sum + getInstallmentBaseRemaining(inst), 0).toFixed(2))
+            : totalReceivableAmount;
+          const outstandingLateFee = hasRedistributedLateFee
+            ? Number(loanInstallments.reduce((sum, inst) => (
+                sum + getInstallmentOutstanding(inst, new Date(), dailyLateFeeRate).lateFee
+              ), 0).toFixed(2))
+            : 0;
           const totalRemainingLoanAmount = Number(
             loanInstallments
               .reduce((sum, inst) => sum + getRemainingInstallmentValue(inst), 0)
@@ -1521,7 +1573,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           const showOverdueLoanAmount = isOverdue && overdueLoanAmount > 0;
           const showRemainingLoanAmount =
             resolvedLoanStatus === 'ACTIVE' &&
-            paidInstallmentsCount > 0 &&
+            (paidInstallmentsCount > 0 || hasRedistributedLateFee) &&
             totalRemainingLoanAmount > 0 &&
             !showOverdueLoanAmount;
           const showTotalRemainingLoanAmount =
@@ -1580,8 +1632,13 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                 <p className="text-[9px] font-black text-zinc-500 uppercase tracking-widest mb-1">Valor Emprestado</p>
                 <p className="text-[11px] font-black text-white">R$ {(loan.amount || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>
                 <p className="text-[8px] font-black text-[#BF953F] mt-1 uppercase tracking-widest">
-                  Total a pagar: R$ {totalReceivableAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  {hasRedistributedLateFee ? 'Saldo base (sem multas)' : 'Total a pagar'}: R$ {remainingBaseAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </p>
+                {outstandingLateFee > 0 && (
+                  <p className="text-[8px] font-black text-red-500 mt-1">
+                    Multas em aberto: R$ {outstandingLateFee.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  </p>
+                )}
                 {showOverdueLoanAmount && (
                   <p className="text-[9px] font-black text-red-500 mt-1">
                     Em atraso: R$ {overdueLoanAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
@@ -1589,12 +1646,12 @@ const LoanSection: React.FC<LoanSectionProps> = ({
                 )}
                 {showTotalRemainingLoanAmount && (
                   <p className="text-[8px] font-black text-emerald-500 mt-1">
-                    Saldo total: R$ {totalRemainingLoanAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {hasRedistributedLateFee ? 'Saldo total com multas' : 'Saldo total'}: R$ {totalRemainingLoanAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </p>
                 )}
                 {showRemainingLoanAmount && (
                   <p className="text-[9px] font-black text-emerald-500 mt-1">
-                    Restante: R$ {totalRemainingLoanAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {hasRedistributedLateFee ? 'Restante com multas' : 'Restante'}: R$ {totalRemainingLoanAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </p>
                 )}
               </div>
@@ -1732,6 +1789,29 @@ const LoanSection: React.FC<LoanSectionProps> = ({
 
             {expandedLoanId === loan.id && Array.isArray(loan.installments) && (
               <div className="px-6 pb-6 border-t border-zinc-900 animate-in slide-in-from-top duration-300">
+                {legacyLateFeeQuote && (
+                  <div className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-amber-400">Multa concentrada na primeira parcela</p>
+                    <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+                      A multa de R$ {legacyLateFeeQuote.totalLateFee.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      {' '}sera distribuida entre {legacyLateFeeQuote.after.length} parcelas. O saldo base e a multa somam
+                      {' '}R$ {legacyLateFeeQuote.totalWithCarriedLateFee.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.
+                      {' '}Nenhum pagamento ou valor do caixa sera alterado.
+                    </p>
+                    <p className="mt-2 text-[11px] text-zinc-400">
+                      Novas parcelas: {legacyLateFeeQuote.installmentTotals.map((value) =>
+                        `R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`).join(' | ')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => { void handleRedistributeLegacyLateFee(loan, legacyLateFeeQuote); }}
+                      disabled={redistributingLateFeeId !== null}
+                      className="mt-4 rounded-xl border border-amber-500/40 px-4 py-3 text-[10px] font-black uppercase tracking-wider text-amber-300 disabled:opacity-50"
+                    >
+                      {redistributingLateFeeId === loan.id ? 'Distribuindo...' : 'Distribuir multa nas parcelas'}
+                    </button>
+                  </div>
+                )}
                 {resolvedLoanStatus === 'CANCELLED' && loan.cancellationReason && (
                   <div className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 px-4 py-3">
                     <p className="text-[8px] font-black uppercase tracking-widest text-amber-500">Cancelamento auditado</p>

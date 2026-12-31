@@ -13,6 +13,7 @@ import {
   LoanDraft,
   LoanPaymentRequest,
   LoanPaymentReversalRequest,
+  LateFeeRedistributionRequest,
   MovementType,
   View,
 } from './types';
@@ -38,6 +39,7 @@ import {
   cancelLoan,
   createLoan,
   deletePristineDirectLoan,
+  redistributeLegacyLateFee,
   reverseLoanPayment,
   updateLoan,
   updateLoanAndAddMovement,
@@ -472,6 +474,19 @@ const App: React.FC = () => {
     }
   };
 
+  const handleRedistributeLegacyLateFee = async (
+    loanId: string,
+    request: LateFeeRedistributionRequest,
+  ) => {
+    try {
+      return await redistributeLegacyLateFee(loanId, request, movementActor);
+    } catch (error: unknown) {
+      reportAppError('loan.late-fee.redistribute', error);
+      showToast('Nao foi possivel distribuir a multa. O contrato nao foi alterado.', 'error');
+      throw error;
+    }
+  };
+
   const handleDownloadBackup = async () => {
     try {
       const { buildBackupPayload, validateBackupPayload } = await import('./services/backupService');
@@ -570,6 +585,7 @@ const App: React.FC = () => {
             onUpdateLoanAndAddTransaction={handleUpdateLoanAndAddTransaction}
             onApplyLoanPayment={handleApplyLoanPayment}
             onReverseLoanPayment={handleReverseLoanPayment}
+            onRedistributeLegacyLateFee={handleRedistributeLegacyLateFee}
           />
         );
       case 'SIMULATION':

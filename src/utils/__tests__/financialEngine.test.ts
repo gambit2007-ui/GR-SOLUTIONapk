@@ -4,6 +4,7 @@ import { addCalendarMonthsClamped, buildInstallmentDueDate } from '../dateTime';
 import {
   applyLoanPaymentToCurrentLoan,
   buildEarlySettlementQuote,
+  buildLegacyLateFeeRedistributionQuote,
   getInstallmentOutstanding,
   reverseLatestInstallmentPayment,
 } from '../financialEngine';
@@ -140,6 +141,68 @@ describe('motor financeiro', () => {
     expect(result.loan.fiscalPaymentEntries?.[0].principalPaid).toBe(40);
     expect(result.loan.installments).toHaveLength(2);
     expect(result.loan.installments.reduce((sum, installment) => sum + Number(installment.amount), 0)).toBe(170);
+  });
+
+  it('redivide a multa vencida entre dez parcelas sem mistura-la aos juros ou ao principal', () => {
+    const loan = buildLoan([
+      { number: 1, amount: 650, dueDate: '2026-12-01', status: 'PENDENTE' },
+      { number: 2, amount: 650, dueDate: '2027-01-31', status: 'PENDENTE' },
+    ], { amount: 1000, interestRate: 30, interestType: 'SIMPLES' });
+    const result = applyLoanPaymentToCurrentLoan(loan, {
+      operationId: 'redistribute-overdue-fee',
+      amount: 250,
+      installmentIndex: 0,
+      applyMode: 'REDISTRIBUTE_BALANCE',
+      processedAt: '2026-12-31T12:00:00.000Z',
+      redistributionStartDate: '2026-12-31',
+      redistributionInstallmentsCount: 10,
+    }, 0.015);
+
+    expect(result.appliedAmount).toBe(250);
+    expect(result.loan.fiscalPaymentEntries?.[0].lateFeePaid).toBe(250);
+    expect(result.loan.installments).toHaveLength(10);
+    expect(result.loan.installments.every((installment) => installment.carriedLateFee === 4.25)).toBe(true);
+    expect(result.loan.totalToReturn).toBe(1300);
+    expect(result.loan.installments.reduce((sum, installment) => sum + Number(installment.carriedLateFee || 0), 0)).toBe(42.5);
+    expect(result.loan.installments.reduce((sum, installment) => (
+      sum + getInstallmentOutstanding(installment, new Date('2026-12-31T12:00:00.000Z'), 0.015).total
+    ), 0)).toBe(1342.5);
+
+    const next = applyLoanPaymentToCurrentLoan(result.loan, {
+      operationId: 'pay-redistributed-fee', amount: 134.25, installmentIndex: 0,
+      applyMode: 'INSTALLMENTS', processedAt: '2026-12-31T12:01:00.000Z',
+    }, 0.015);
+    expect(next.loan.installments[0].paymentBreakdown?.lateFeePaid).toBe(4.25);
+    expect(next.loan.installments[0].status).toBe('PAGO');
+  });
+
+  it('corrige multa legada de R$ 1.400,17 sem mexer no pagamento de R$ 250,00', () => {
+    const operationId = 'payment-250';
+    const installments = Array.from({ length: 10 }, (_, index): Installment => ({
+      id: `${operationId}-redistributed-${index}`,
+      number: index + 1,
+      amount: 176.93,
+      dueDate: '2027-01-31',
+      status: 'PENDENTE',
+      carriedLateFee: index === 0 ? 1400.17 : undefined,
+    }));
+    const loan = buildLoan(installments, {
+      amount: 1587.50,
+      totalToReturn: 1769.30,
+      lastOperationId: operationId,
+      lastOperationType: 'PAYMENT',
+    });
+    const original = structuredClone(loan);
+    const quote = buildLegacyLateFeeRedistributionQuote(loan);
+
+    expect(quote?.before).toEqual([1400.17, ...Array(9).fill(0)]);
+    expect(quote?.after).toEqual([...Array(7).fill(140.02), ...Array(3).fill(140.01)]);
+    expect(quote?.installmentTotals).toEqual([...Array(7).fill(316.95), ...Array(3).fill(316.94)]);
+    expect(quote?.totalWithCarriedLateFee).toBe(3169.47);
+    expect(loan).toEqual(original);
+    expect(buildLegacyLateFeeRedistributionQuote({ ...loan, installments: [
+      { ...installments[0], paidAmount: 1 }, ...installments.slice(1),
+    ] })).toBeNull();
   });
 
   it('recalcula sobre o estado atual e nao reaplica uma parcela ja quitada', () => {

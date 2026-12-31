@@ -374,6 +374,57 @@ const splitAmountEvenly = (total: number, count: number): number[] => {
   });
 };
 
+export interface LegacyLateFeeRedistributionQuote {
+  originalPaymentOperationId: string;
+  totalLateFee: number;
+  before: number[];
+  after: number[];
+  installmentTotals: number[];
+  totalWithCarriedLateFee: number;
+}
+
+export const buildLegacyLateFeeRedistributionQuote = (
+  loan: Loan,
+): LegacyLateFeeRedistributionQuote | null => {
+  const installments = Array.isArray(loan.installments) ? loan.installments : [];
+  const originalPaymentOperationId = String(loan.lastOperationId || '');
+  if (
+    normalizeLoanStatus(loan.status) !== 'ACTIVE' ||
+    loan.formalizationType === 'BANCARIZED' ||
+    loan.provider === 'CREDIGRUPO' ||
+    loan.collaboratorId ||
+    loan.lastOperationType !== 'PAYMENT' ||
+    !originalPaymentOperationId ||
+    installments.length !== 10 ||
+    !installments.every((installment, index) => (
+      installment.id === `${originalPaymentOperationId}-redistributed-${index}` &&
+      normalizeInstallmentStatus(installment.status) !== 'PAID' &&
+      installmentPaidAmount(installment) === 0 &&
+      !installment.paymentBreakdown &&
+      !installment.paymentEntries?.length
+    ))
+  ) return null;
+
+  const rawFees = installments.map((installment) => Number(installment.carriedLateFee || 0));
+  if (rawFees.some((amount) => !Number.isFinite(amount) || amount < 0)) return null;
+  const before = rawFees.map(roundMoney);
+  if (before[0] <= 0 ||
+    before.slice(1).some((amount) => amount !== 0)) return null;
+
+  const totalLateFee = before[0];
+  const after = splitAmountEvenly(totalLateFee, installments.length);
+  const installmentTotals = installments.map((installment, index) =>
+    roundMoney(installmentAmount(installment) + after[index]));
+  return {
+    originalPaymentOperationId,
+    totalLateFee,
+    before,
+    after,
+    installmentTotals,
+    totalWithCarriedLateFee: roundMoney(installmentTotals.reduce((sum, amount) => sum + amount, 0)),
+  };
+};
+
 const normalizeFrequency = (loan: Loan): 'DAILY' | 'WEEKLY' | 'BIWEEKLY' | 'MONTHLY' => {
   const frequency = String(loan.frequency || '').toUpperCase();
   if (frequency === 'DIARIO' || frequency === 'DAILY') return 'DAILY';
@@ -513,6 +564,7 @@ export const applyLoanPaymentToCurrentLoan = (
       if (remainingTotal > 0.01) {
         const principalValues = splitAmountEvenly(remainingBreakdown.principal, count);
         const interestValues = splitAmountEvenly(remainingBreakdown.interest, count);
+        const lateFeeValues = splitAmountEvenly(remainingBreakdown.lateFee, count);
         const baseNumber = Number(installments[request.installmentIndex]?.number || request.installmentIndex + 1);
         const frequency = normalizeFrequency(currentLoan);
         const rebuilt = Array.from({ length: count }, (_, index): Installment => {
@@ -528,7 +580,7 @@ export const applyLoanPaymentToCurrentLoan = (
             status: 'PENDENTE',
             paidAmount: 0,
             partialPaid: 0,
-            carriedLateFee: index === 0 && remainingBreakdown.lateFee > 0 ? remainingBreakdown.lateFee : undefined,
+            carriedLateFee: lateFeeValues[index] > 0 ? lateFeeValues[index] : undefined,
             expectedPrincipal: isScheduledLoan(currentLoan) ? principal : undefined,
             expectedInterest: isScheduledLoan(currentLoan) ? interest : undefined,
           };

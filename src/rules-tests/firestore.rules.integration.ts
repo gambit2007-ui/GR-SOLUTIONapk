@@ -128,6 +128,92 @@ describe('firestore.rules', () => {
     await assertSucceeds(getDoc(doc(adminDb, 'loans', 'loan-1')));
   });
 
+  it('redistribui multa legada somente para admin com auditoria vinculada e sem movimento de caixa', async () => {
+    const paymentId = 'payment-redistribution-1';
+    const correctionId = 'late-fee-redistribution-test-1';
+    const before = Array.from({ length: 10 }, (_, index) => ({
+      id: `${paymentId}-redistributed-${index}`,
+      number: index + 1,
+      amount: 176.93,
+      dueDate: '2027-01-31',
+      status: 'PENDENTE',
+      carriedLateFee: index === 0 ? 1400.17 : 0,
+    }));
+    const after = before.map((installment, index) => ({
+      ...installment,
+      carriedLateFee: index < 7 ? 140.02 : 140.01,
+    }));
+    await testEnvironment.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'settings', 'accessControl'), { enforced: true });
+      await setDoc(doc(db, 'authorizedUsers', 'admin-1'), { role: 'ADMIN' });
+      await setDoc(doc(db, 'authorizedUsers', 'user-1'), { role: 'USER' });
+      await setDoc(doc(db, 'loans', 'loan-redistribution'), {
+        ...validLoan,
+        amount: 1587.50,
+        totalToReturn: 1769.30,
+        installments: before,
+        version: 1,
+        hasFinancialHistory: true,
+        lastOperationId: paymentId,
+        lastOperationType: 'PAYMENT',
+      });
+    });
+    const admin = testEnvironment.authenticatedContext('admin-1').firestore();
+    const user = testEnvironment.authenticatedContext('user-1').firestore();
+    const loanRef = doc(admin, 'loans', 'loan-redistribution');
+    const patch = {
+      installments: after,
+      version: 2,
+      updatedAt: serverTimestamp(),
+      lastOperationId: correctionId,
+      lastOperationType: 'LATE_FEE_REDISTRIBUTION',
+      lastOperationAt: serverTimestamp(),
+      lastOperationByUid: 'admin-1',
+    };
+    const audit = {
+      id: correctionId,
+      type: 'LATE_FEE_REDISTRIBUTION',
+      loanId: 'loan-redistribution',
+      originalPaymentOperationId: paymentId,
+      previousVersion: 1,
+      beforeCarriedLateFees: [1400.17, ...Array(9).fill(0)],
+      afterCarriedLateFees: [...Array(7).fill(140.02), ...Array(3).fill(140.01)],
+      beforeInstallments: before,
+      afterInstallments: after,
+      installmentTotals: [...Array(7).fill(316.95), ...Array(3).fill(316.94)],
+      totalLateFee: 1400.17,
+      totalWithCarriedLateFee: 3169.47,
+      actorUid: 'admin-1',
+      recordedAt: serverTimestamp(),
+    };
+
+    await assertFails(updateDoc(loanRef, patch));
+    await assertFails(runTransaction(user, async (tx) => {
+      tx.set(doc(user, 'financialAuditEvents', correctionId), { ...audit, actorUid: 'user-1' });
+      tx.update(doc(user, 'loans', 'loan-redistribution'), { ...patch, lastOperationByUid: 'user-1' });
+    }));
+    const unsafeId = 'late-fee-redistribution-unsafe-1';
+    const unsafeAfter = after.map((installment, index) => index === 0
+      ? { ...installment, amount: 177.93 }
+      : installment);
+    await assertFails(runTransaction(admin, async (tx) => {
+      tx.set(doc(admin, 'financialAuditEvents', unsafeId), {
+        ...audit, id: unsafeId, afterInstallments: unsafeAfter,
+      });
+      tx.update(loanRef, { ...patch, lastOperationId: unsafeId, installments: unsafeAfter });
+    }));
+    await assertSucceeds(runTransaction(admin, async (tx) => {
+      tx.set(doc(admin, 'financialAuditEvents', correctionId), audit);
+      tx.update(loanRef, patch);
+    }));
+    const updated = (await getDoc(loanRef)).data();
+    expect(updated?.amount).toBe(1587.50);
+    expect(updated?.totalToReturn).toBe(1769.30);
+    expect(updated?.installments.map((item: { carriedLateFee: number }) => item.carriedLateFee))
+      .toEqual(audit.afterCarriedLateFees);
+  });
+
   it('aceita concessao somente com contrato, caixa, contador e movimento vinculados', async () => {
     const db = testEnvironment.authenticatedContext('admin-1').firestore();
     await assertSucceeds(runTransaction(db, async (tx) => {
