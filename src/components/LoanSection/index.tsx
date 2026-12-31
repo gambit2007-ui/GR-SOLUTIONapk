@@ -198,6 +198,7 @@ const LoanSection: React.FC<LoanSectionProps> = ({
   const [expandedLoanId, setExpandedLoanId] = useState<string | null>(initialExpandedLoanId || null);
   const [processingPayment, setProcessingPayment] = useState<string | null>(null);
   const [redistributingLateFeeId, setRedistributingLateFeeId] = useState<string | null>(null);
+  const [redistributedLateFeeLoanIds, setRedistributedLateFeeLoanIds] = useState<Set<string>>(() => new Set());
   const redistributingLateFeeGuardRef = React.useRef<string | null>(null);
   const processingPaymentGuardRef = React.useRef<string | null>(null);
   const pendingPaymentOperationIdsRef = React.useRef<Record<string, string>>({});
@@ -1348,11 +1349,14 @@ const LoanSection: React.FC<LoanSectionProps> = ({
     redistributingLateFeeGuardRef.current = loan.id;
     setRedistributingLateFeeId(loan.id);
     try {
-      await onRedistributeLegacyLateFee(loan.id, {
+      const result = await onRedistributeLegacyLateFee(loan.id, {
         operationId,
         expectedVersion: Number(loan.version || 0),
       });
-      showToast('Multa distribuida nas parcelas. Pagamento e caixa preservados.', 'success');
+      setRedistributedLateFeeLoanIds((current) => new Set(current).add(loan.id));
+      showToast(result.duplicate
+        ? 'A multa ja estava distribuida. Nenhum valor foi cobrado novamente.'
+        : 'Multa distribuida nas parcelas. Pagamento e caixa preservados.', 'success');
     } catch (error) {
       console.error('Falha ao distribuir multa do contrato:', error);
     } finally {
@@ -1543,7 +1547,8 @@ const LoanSection: React.FC<LoanSectionProps> = ({
           const totalInstallmentsCount = loanInstallmentsCount(loan);
           const totalReceivableAmount = resolveLoanTotalReceivable(loan);
           const hasRedistributedLateFee = loanInstallments.some((inst) => Number(inst.carriedLateFee || 0) > 0);
-          const legacyLateFeeQuote = isAdmin ? buildLegacyLateFeeRedistributionQuote(loan) : null;
+          const legacyLateFeeQuote = isAdmin && !redistributedLateFeeLoanIds.has(loan.id)
+            ? buildLegacyLateFeeRedistributionQuote(loan) : null;
           const remainingBaseAmount = hasRedistributedLateFee
             ? Number(loanInstallments.reduce((sum, inst) => sum + getInstallmentBaseRemaining(inst), 0).toFixed(2))
             : totalReceivableAmount;

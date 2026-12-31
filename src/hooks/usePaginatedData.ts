@@ -7,6 +7,7 @@ import {
   DocumentData,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -210,6 +211,22 @@ export const usePaginatedLoans = (
       .catch(() => onError?.('Erro ao localizar contrato'));
   }, [enabled, ensureLoanId, onError, state.items, user]);
 
+  const refreshLoan = useCallback(async (loanId: string): Promise<boolean> => {
+    if (!user || !enabled) return false;
+    try {
+      const snapshot = await getDocFromServer(doc(db, 'loans', loanId));
+      if (!snapshot.exists()) return false;
+      const loan = parseLoan(snapshot.id, snapshot.data());
+      setState((previous) => ({
+        ...previous,
+        items: previous.items.map((item) => item.id === loanId ? loan : item),
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [enabled, user]);
+
   const loadMore = useCallback(async () => {
     if (!user || !enabled || !cursorRef.current || state.loadingMore || !state.hasMore) return;
     setState((previous) => ({ ...previous, loadingMore: true }));
@@ -256,5 +273,5 @@ export const usePaginatedLoans = (
     }
   }, [enabled, onError, state.hasMore, state.loadingMore, user]);
 
-  return { ...state, loadMore, loadAll };
+  return { ...state, loadMore, loadAll, refreshLoan };
 };

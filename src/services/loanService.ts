@@ -23,7 +23,7 @@ import type {
 import { appendCashMovementInTransaction, MovementActor, readCashBalanceInTransaction } from './cashService';
 import { sanitizeFirestorePayload } from '../utils/firestoreSanitizer';
 import { parseLoan, parseMovementType } from '../utils/domainParsers';
-import { applyLoanPaymentToCurrentLoan, buildLegacyLateFeeRedistributionQuote, reverseLatestInstallmentPayment } from '../utils/financialEngine';
+import { applyLoanPaymentToCurrentLoan, buildLegacyLateFeeRedistributionQuote, getRecordedLateFeeRedistribution, reverseLatestInstallmentPayment } from '../utils/financialEngine';
 import { reversalOperationId } from '../utils/reversalIdentity';
 import { addCollaboratorCommissionToPayment } from '../utils/collaboratorAccounting';
 import { parseFeeSettings } from './settingsService';
@@ -655,24 +655,24 @@ export const redistributeLegacyLateFee = async (
   return runTransaction(db, async (tx) => {
     const loanRef = doc(db, 'loans', loanId);
     const auditRef = doc(db, 'financialAuditEvents', operationId);
-    const [loanSnapshot, auditSnapshot] = await Promise.all([tx.get(loanRef), tx.get(auditRef)]);
-    if (auditSnapshot.exists()) {
-      const audit = auditSnapshot.data();
-      if (audit.loanId !== loanId || audit.type !== 'LATE_FEE_REDISTRIBUTION') {
-        throw new Error('OPERACAO_ID_CONFLITANTE');
-      }
-      return {
-        operationId,
-        totalLateFee: Number(audit.totalLateFee),
-        totalWithCarriedLateFee: Number(audit.totalWithCarriedLateFee),
-        installmentTotals: audit.installmentTotals as number[],
-        duplicate: true,
-      };
-    }
+    const loanSnapshot = await tx.get(loanRef);
     if (!loanSnapshot.exists()) throw new Error('CONTRATO_NAO_ENCONTRADO');
 
     const rawLoan = loanSnapshot.data();
     const loan = parseLoan(loanSnapshot.id, rawLoan);
+    if (loan.lastOperationType === 'LATE_FEE_REDISTRIBUTION') {
+      const recordedAuditId = String(loan.lastOperationId || '');
+      if (!recordedAuditId.startsWith('late-fee-redistribution-')) throw new Error('CONTRATO_ATUALIZADO');
+      const recordedAudit = await tx.get(doc(db, 'financialAuditEvents', recordedAuditId));
+      const recorded = getRecordedLateFeeRedistribution(
+        loan, recordedAudit.exists() ? recordedAudit.data() : null, request.expectedVersion,
+      );
+      if (!recorded) throw new Error('CONTRATO_ATUALIZADO');
+      return { operationId: recordedAuditId, ...recorded, duplicate: true };
+    }
+
+    const auditSnapshot = await tx.get(auditRef);
+    if (auditSnapshot.exists()) throw new Error('OPERACAO_ID_CONFLITANTE');
     if (Number(loan.version || 0) !== request.expectedVersion) throw new Error('CONTRATO_ATUALIZADO');
     const quote = buildLegacyLateFeeRedistributionQuote(loan);
     const rawInstallments = rawLoan.installments;

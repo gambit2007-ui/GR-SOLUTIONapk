@@ -5,6 +5,7 @@ import {
   applyLoanPaymentToCurrentLoan,
   buildEarlySettlementQuote,
   buildLegacyLateFeeRedistributionQuote,
+  getRecordedLateFeeRedistribution,
   getInstallmentOutstanding,
   reverseLatestInstallmentPayment,
 } from '../financialEngine';
@@ -203,6 +204,50 @@ describe('motor financeiro', () => {
     expect(buildLegacyLateFeeRedistributionQuote({ ...loan, installments: [
       { ...installments[0], paidAmount: 1 }, ...installments.slice(1),
     ] })).toBeNull();
+  });
+
+  it('reconhece redistribuicao ja auditada sem reaplicar multa nem aceitar estado posterior', () => {
+    const paymentId = 'payment-250';
+    const correctionId = 'late-fee-redistribution-existing';
+    const installments = Array.from({ length: 10 }, (_, index): Installment => ({
+      id: `${paymentId}-redistributed-${index}`,
+      number: index + 1,
+      amount: 176.93,
+      dueDate: '2027-01-31',
+      status: 'PENDENTE',
+      carriedLateFee: index < 7 ? 140.02 : 140.01,
+    }));
+    const loan = buildLoan(installments, {
+      amount: 1587.50,
+      version: 6,
+      lastOperationId: correctionId,
+      lastOperationType: 'LATE_FEE_REDISTRIBUTION',
+    });
+    const audit = {
+      id: correctionId,
+      type: 'LATE_FEE_REDISTRIBUTION',
+      loanId: loan.id,
+      originalPaymentOperationId: paymentId,
+      previousVersion: 5,
+      afterCarriedLateFees: [...Array(7).fill(140.02), ...Array(3).fill(140.01)],
+      installmentTotals: [...Array(7).fill(316.95), ...Array(3).fill(316.94)],
+      totalLateFee: 1400.17,
+      totalWithCarriedLateFee: 3169.47,
+    };
+
+    expect(getRecordedLateFeeRedistribution(loan, audit, 5)).toEqual({
+      totalLateFee: 1400.17,
+      totalWithCarriedLateFee: 3169.47,
+      installmentTotals: audit.installmentTotals,
+    });
+    expect(getRecordedLateFeeRedistribution(loan, audit, 4)).toBeNull();
+    expect(getRecordedLateFeeRedistribution(loan, { ...audit, loanId: 'another-loan' }, 5)).toBeNull();
+    expect(getRecordedLateFeeRedistribution(loan, { ...audit, totalLateFee: 1400.18 }, 5)).toBeNull();
+    expect(getRecordedLateFeeRedistribution({ ...loan, version: 7 }, audit, 5)).toBeNull();
+    expect(getRecordedLateFeeRedistribution({
+      ...loan,
+      installments: [{ ...installments[0], paidAmount: 1 }, ...installments.slice(1)],
+    }, audit, 5)).toBeNull();
   });
 
   it('recalcula sobre o estado atual e nao reaplica uma parcela ja quitada', () => {

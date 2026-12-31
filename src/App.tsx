@@ -479,7 +479,9 @@ const App: React.FC = () => {
     request: LateFeeRedistributionRequest,
   ) => {
     try {
-      return await redistributeLegacyLateFee(loanId, request, movementActor);
+      const result = await redistributeLegacyLateFee(loanId, request, movementActor);
+      await paginatedLoans.refreshLoan(loanId);
+      return result;
     } catch (error: unknown) {
       reportAppError('loan.late-fee.redistribute', error);
       showToast('Nao foi possivel distribuir a multa. O contrato nao foi alterado.', 'error');

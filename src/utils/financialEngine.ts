@@ -383,6 +383,64 @@ export interface LegacyLateFeeRedistributionQuote {
   totalWithCarriedLateFee: number;
 }
 
+export interface RecordedLateFeeRedistribution {
+  totalLateFee: number;
+  totalWithCarriedLateFee: number;
+  installmentTotals: number[];
+}
+
+export const getRecordedLateFeeRedistribution = (
+  loan: Loan,
+  audit: unknown,
+  expectedVersion: number,
+): RecordedLateFeeRedistribution | null => {
+  if (!audit || typeof audit !== 'object' || Array.isArray(audit)) return null;
+  const event = audit as Record<string, unknown>;
+  const installments = Array.isArray(loan.installments) ? loan.installments : [];
+  const fees = event.afterCarriedLateFees;
+  const totals = event.installmentTotals;
+  const originalPaymentId = event.originalPaymentOperationId;
+  if (
+    loan.lastOperationType !== 'LATE_FEE_REDISTRIBUTION' ||
+    !Number.isSafeInteger(expectedVersion) ||
+    Number(loan.version) !== expectedVersion + 1 ||
+    event.id !== loan.lastOperationId ||
+    event.loanId !== loan.id ||
+    event.type !== 'LATE_FEE_REDISTRIBUTION' ||
+    event.previousVersion !== expectedVersion ||
+    typeof originalPaymentId !== 'string' ||
+    originalPaymentId.length === 0 ||
+    installments.length !== 10 ||
+    !Array.isArray(fees) || fees.length !== installments.length ||
+    !Array.isArray(totals) || totals.length !== installments.length ||
+    typeof event.totalLateFee !== 'number' ||
+    typeof event.totalWithCarriedLateFee !== 'number'
+  ) return null;
+
+  const validMoney = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 && roundMoney(value) === value;
+  if (!validMoney(event.totalLateFee) || event.totalLateFee <= 0 ||
+    !validMoney(event.totalWithCarriedLateFee) ||
+    !installments.every((installment, index) => (
+      installment.id === `${originalPaymentId}-redistributed-${index}` &&
+      normalizeInstallmentStatus(installment.status) !== 'PAID' &&
+      installmentPaidAmount(installment) === 0 &&
+      validMoney(fees[index]) &&
+      validMoney(totals[index]) &&
+      roundMoney(Number(installment.carriedLateFee || 0)) === fees[index] &&
+      roundMoney(installmentAmount(installment) + fees[index]) === totals[index]
+    ))) return null;
+
+  if (roundMoney(fees.reduce((sum, fee) => sum + fee, 0)) !== event.totalLateFee ||
+    roundMoney(totals.reduce((sum, total) => sum + total, 0)) !== event.totalWithCarriedLateFee) return null;
+
+  return {
+    totalLateFee: event.totalLateFee,
+    totalWithCarriedLateFee: event.totalWithCarriedLateFee,
+    installmentTotals: totals,
+  };
+};
+
 export const buildLegacyLateFeeRedistributionQuote = (
   loan: Loan,
 ): LegacyLateFeeRedistributionQuote | null => {
